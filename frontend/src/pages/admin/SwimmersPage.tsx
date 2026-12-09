@@ -46,12 +46,25 @@ function whatsappUrl(raw: string): string {
   return `https://wa.me/${normalized}`;
 }
 
+const AGE_RANGES = [
+  { value: '0-20', label: 'Hasta 20 años', min: 0, max: 20 },
+  { value: '21-25', label: '21 a 25 años', min: 21, max: 25 },
+  { value: '26-30', label: '26 a 30 años', min: 26, max: 30 },
+  { value: '31-35', label: '31 a 35 años', min: 31, max: 35 },
+  { value: '36-40', label: '36 a 40 años', min: 36, max: 40 },
+  { value: '41-45', label: '41 a 45 años', min: 41, max: 45 },
+  { value: '46-50', label: '46 a 50 años', min: 46, max: 50 },
+  { value: '51-60', label: '51 a 60 años', min: 51, max: 60 },
+  { value: '61-200', label: 'Más de 60 años', min: 61, max: 200 },
+] as const;
+
 export function SwimmersPage() {
   const [swimmers, setSwimmers] = useState<Swimmer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [gender, setGender] = useState('');
+  const [ageRange, setAgeRange] = useState('');
   const [sort, setSort] = useState<'name' | 'time' | 'birth'>('name');
   const [editing, setEditing] = useState<Swimmer | 'new' | null>(null);
 
@@ -71,8 +84,15 @@ export function SwimmersPage() {
 
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
+    const today = new Date().toISOString().slice(0, 10);
+    const selectedRange = AGE_RANGES.find((r) => r.value === ageRange) ?? null;
     const filtered = (swimmers ?? []).filter((s) => {
       if (gender && s.gender !== gender) return false;
+      if (selectedRange) {
+        if (!s.birthDate) return false;
+        const age = computeAge(s.birthDate, today, 'EXACT_DATE');
+        if (age < selectedRange.min || age > selectedRange.max) return false;
+      }
       if (!term) return true;
       return `${s.firstName} ${s.lastName} ${s.dni} ${s.whatsapp} ${s.trainingSchedule}`.toLowerCase().includes(term);
     });
@@ -81,7 +101,7 @@ export function SwimmersPage() {
       if (sort === 'birth') return a.birthDate.localeCompare(b.birthDate);
       return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'es');
     });
-  }, [swimmers, search, gender, sort]);
+  }, [swimmers, search, gender, ageRange, sort]);
 
   function exportCsv() {
     const header = ['DNI', 'Apellido', 'Nombre', 'Sexo', 'Nacimiento', 'WhatsApp', 'Horario', '50m libre'];
@@ -130,12 +150,20 @@ export function SwimmersPage() {
       )}
 
       <Card title={`Nadadores (${swimmers?.length ?? 0})`}>
-        <div className="mb-4 grid gap-3 md:grid-cols-3">
+        <div className="mb-4 grid gap-3 md:grid-cols-4">
           <Input placeholder="Buscar por nombre, DNI, WhatsApp u horario" value={search} onChange={(e) => setSearch(e.target.value)} />
           <Select value={gender} onChange={(e) => setGender(e.target.value)}>
             <option value="">Todos los sexos</option>
             <option value="F">Femenino</option>
             <option value="M">Masculino</option>
+          </Select>
+          <Select value={ageRange} onChange={(e) => setAgeRange(e.target.value)}>
+            <option value="">Todas las edades</option>
+            {AGE_RANGES.map((r) => (
+              <option key={r.value} value={r.value}>
+                {r.label}
+              </option>
+            ))}
           </Select>
           <Select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
             <option value="name">Ordenar por apellido</option>
