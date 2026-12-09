@@ -1,0 +1,820 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  formatStopwatch,
+  formatSwimTime,
+  parseSwimTime,
+  roundForLeg,
+  swimmerForLeg,
+  totalDistance,
+  type Competition,
+  type LegDistance,
+  type ResultStatus,
+  type Team,
+  type TeamResult,
+} from '@competencias/shared';
+import { api, errorMessage } from '../../api';
+import { Alert, Button, Card, Field, Input, Select, Spinner } from '../../components/ui';
+import { formatMeters } from '../../format';
+
+/* ----------------------------- Tipos locales ----------------------------- */
+
+interface Leg {
+  legNumber: number;
+  swimmerDni: string;
+  distanceMeters: number;
+  timeMs: number;
+}
+
+/**
+ * Estado de cronometraje de un equipo. Se guarda en el celular en cada cambio
+ * (localStorage) y se sincroniza con el backend. Si no hay señal, queda `pendingSync`.
+ */
+interface LocalState {
+  legs: Leg[];
+  /** Momento en que se largó la primera pasada (solo local, para el reloj de la posta). */
+  postaStartedAt: number | null;
+  /** Momento en que se largó la pasada en curso. */
+  legStartedAt: number | null;
+  extraMeters: number;
+  status: ResultStatus;
+  /** Posta cerrada: no se pueden cargar más pasadas hasta reabrirla. */
+  closed: boolean;
+  /** Duración total de la posta en ms, fijada al cerrarla. */
+  finishTimeMs: number | null;
+  pendingSync: boolean;
+}
+
+interface ViewTeam extends Team {
+  result: TeamResult | null;
+}
+
+interface ViewPayload {
+  competition: Omit<Competition, 'timekeeperIds'>;
+  teams: ViewTeam[];
+}
+
+interface Paths {
+  view: string;
+  order: (teamId: string) => string;
+  legs: (teamId: string) => string;
+}
+
+interface Props {
+  /** "organizer": sesión de Cognito. "teacher": sesión del profesor cronometrista. */
+  mode: 'organizer' | 'teacher';
+}
+
+const EMPTY_LOCAL: LocalState = {
+  legs: [],
+  postaStartedAt: null,
+  legStartedAt: null,
+  extraMeters: 0,
+  status: 'OK',
+  closed: false,
+  finishTimeMs: null,
+  pendingSync: false,
+};
+
+const storageKey = (competitionId: string, teamId: string) => `competencias.cronometro.${competitionId}.${teamId}`;
+
+function loadLocal(competitionId: string, teamId: string): LocalState | null {
+  try {
+    const raw = localStorage.getItem(storageKey(competitionId, teamId));
+    return raw ? { ...EMPTY_LOCAL, ...(JSON.parse(raw) as Partial<LocalState>) } : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocal(competitionId: string, teamId: string, state: LocalState) {
+  try {
+    localStorage.setItem(storageKey(competitionId, teamId), JSON.stringify(state));
+  } catch {
+    // Si el storage está lleno o bloqueado, seguimos con el estado en memoria.
+  }
+}
+
+/** Parte del estado que el backend guarda. Sirve para saber si lo que enviamos sigue vigente. */
+function payloadKey(state: LocalState): string {
+  return JSON.stringify({
+    legs: state.legs,
+    extraMeters: state.extraMeters,
+    status: state.status,
+    finishTimeMs: state.finishTimeMs,
+  });
+}
+
+/* -------------------------------- Página --------------------------------- */
+
+export function StopwatchPage({ mode }: Props) {
+  const { id = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+
+  const paths: Paths = useMemo(() => {
+    if (mode === 'teacher') {
+      const base = `/api/timekeeper/competitions/${id}`;
+      return {
+        view: base,
+        order: (teamId: string) => `${base}/teams/${teamId}/order`,
+        legs: (teamId: string) => `${base}/teams/${teamId}/legs`,
+      };
+    }
+    const base = `/api/competitions/${id}`;
+    return {
+      view: `${base}/timekeeper-view`,
+      order: (teamId: string) => `${base}/teams/${teamId}/order`,
+      legs: (teamId: string) => `${base}/teams/${teamId}/legs`,
+    };
+  }, [mode, id]);
+
+  const [view, setView] = useState<ViewPayload | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [teamId, setTeamId] = useState<string>(searchParams.get('team') ?? '');
+  const [now, setNow] = useState(() => Date.now());
+
+  async function load() {
+    try {
+      const data = await api.get<ViewPayload>(paths.view);
+      setView(data);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(errorMessage(err));
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // load depende de paths, que es estable mientras no cambie la competencia
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paths.view]);
+
+  // Reloj de 10 Hz: alimenta los cronómetros en pantalla.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!view || view.teams.length === 0) return;
+    if (!teamId || !view.teams.some((t) => t.id === teamId)) {
+      setTeamId(view.teams[0].id);
+    }
+  }, [view, teamId]);
+
+  function chooseTeam(next: string) {
+    setTeamId(next);
+    setSearchParams({ team: next }, { replace: true });
+  }
+
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-4 p-4">
+        <Alert>{loadError}</Alert>
+        <Button variant="secondary" onClick={() => navigate(-1)}>
+          Volver
+        </Button>
+      </div>
+    );
+  }
+  if (!view) return <Spinner />;
+
+  const team = view.teams.find((t) => t.id === teamId) ?? null;
+  const backLink = mode === 'teacher' ? '/profesor' : `/admin/competencias/${id}?tab=resultados`;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link to={backLink} className="text-sm text-brand-700 hover:underline">
+          ← Volver
+        </Link>
+        <p className="text-sm text-slate-500">{view.competition.name}</p>
+      </div>
+
+      {view.teams.length === 0 ? (
+        <Alert tone="amber">Todavía no hay equipos armados para esta competencia.</Alert>
+      ) : (
+        <>
+          <Select value={teamId} onChange={(e) => chooseTeam(e.target.value)} className="text-base font-semibold">
+            {view.teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} · {t.members.length} integrantes
+              </option>
+            ))}
+          </Select>
+          {team && (
+            <TeamStopwatch
+              key={team.id}
+              mode={mode}
+              competition={view.competition}
+              team={team}
+              paths={paths}
+              now={now}
+              onReordered={load}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------- Cronometraje --------------------------------- */
+
+function initialLocalState(competitionId: string, team: ViewTeam): LocalState {
+  const stored = loadLocal(competitionId, team.id);
+  const serverLegs = team.result?.legs ?? [];
+  // Si hay cambios locales sin enviar, o el celular tiene más pasadas que el servidor, gana el celular.
+  if (stored && (stored.pendingSync || stored.legs.length >= serverLegs.length)) return stored;
+  if (team.result && serverLegs.length > 0) {
+    return {
+      ...EMPTY_LOCAL,
+      legs: serverLegs.map((l) => ({
+        legNumber: l.legNumber,
+        swimmerDni: l.swimmerDni,
+        distanceMeters: l.distanceMeters,
+        timeMs: l.timeMs,
+      })),
+      extraMeters: team.result.extraMeters,
+      status: team.result.status,
+    };
+  }
+  return stored ?? EMPTY_LOCAL;
+}
+
+function TeamStopwatch({
+  mode,
+  competition,
+  team,
+  paths,
+  now,
+  onReordered,
+}: {
+  mode: 'organizer' | 'teacher';
+  competition: Omit<Competition, 'timekeeperIds'>;
+  team: ViewTeam;
+  paths: Paths;
+  now: number;
+  onReordered: () => void;
+}) {
+  const members = useMemo(() => [...team.members].sort((a, b) => a.order - b.order), [team.members]);
+  const size = members.length;
+  const dniOrder = useMemo(() => members.map((m) => m.dni), [members]);
+  const byDni = useMemo(() => new Map(members.map((m) => [m.dni, m])), [members]);
+  const postaDurationMs = competition.postaDurationMinutes * 60_000;
+
+  const [local, setLocal] = useState<LocalState>(() => initialLocalState(competition.id, team));
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [planillaMode, setPlanillaMode] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [closeExtra, setCloseExtra] = useState('0');
+  const [closeStatus, setCloseStatus] = useState<ResultStatus>('OK');
+  const [saving, setSaving] = useState(false);
+  const [reordering, setReordering] = useState(false);
+
+  const localRef = useRef(local);
+  localRef.current = local;
+
+  /** Guarda en el celular y, si corresponde, envía al backend. */
+  function commit(next: LocalState, sync: boolean) {
+    const toStore = sync ? { ...next, pendingSync: true } : next;
+    setLocal(toStore);
+    localRef.current = toStore;
+    saveLocal(competition.id, team.id, toStore);
+    if (sync) void pushToServer(toStore);
+  }
+
+  async function pushToServer(state: LocalState) {
+    const sent = payloadKey(state);
+    setSaving(true);
+    try {
+      await api.put(paths.legs(team.id), {
+        legs: state.legs,
+        extraMeters: state.extraMeters,
+        status: state.status,
+        finishTimeMs: state.finishTimeMs,
+      });
+      // Solo marcamos como enviado si nadie cambió el estado mientras tanto.
+      if (payloadKey(localRef.current) === sent) {
+        const synced = { ...localRef.current, pendingSync: false };
+        setLocal(synced);
+        localRef.current = synced;
+        saveLocal(competition.id, team.id, synced);
+      }
+      setError(null);
+    } catch (err) {
+      const pending = { ...localRef.current, pendingSync: true };
+      setLocal(pending);
+      localRef.current = pending;
+      saveLocal(competition.id, team.id, pending);
+      setError(`Sin conexión: los tiempos quedaron guardados en este celular y se reenviarán solos. (${errorMessage(err)})`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Reintenta el envío pendiente cada 10 segundos y al recuperar la conexión.
+  useEffect(() => {
+    const retry = () => {
+      if (localRef.current.pendingSync) void pushToServer(localRef.current);
+    };
+    const timer = setInterval(retry, 10_000);
+    window.addEventListener('online', retry);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', retry);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Evita cerrar la pestaña con una pasada en curso o tiempos sin enviar.
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (localRef.current.pendingSync || localRef.current.legStartedAt !== null) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, []);
+
+  /* ----------------------------- Cálculos ----------------------------- */
+
+  const completed = local.legs.length;
+  const currentDni = swimmerForLeg(dniOrder, completed + 1);
+  const currentMember = currentDni ? byDni.get(currentDni) ?? null : null;
+  const nextDni = swimmerForLeg(dniOrder, completed + 2);
+  const nextMember = nextDni ? byDni.get(nextDni) ?? null : null;
+  const running = local.legStartedAt !== null;
+  const legElapsed = running ? now - (local.legStartedAt as number) : 0;
+  const postaElapsed = local.postaStartedAt ? Math.min(now - local.postaStartedAt, postaDurationMs) : 0;
+  const postaRemaining = postaDurationMs - postaElapsed;
+  const timeUp = Boolean(local.postaStartedAt) && postaRemaining <= 0 && !local.closed;
+  const meters = totalDistance(local.legs, Number(local.extraMeters) || 0);
+  const roundNumber = size > 0 ? roundForLeg(completed + 1, size) : 1;
+  const locked = local.closed;
+  const canReorder = completed === 0 && !running && !locked;
+  const partialOptions = currentMember?.legMeters === 100 ? [0, 25, 50, 75, 100] : [0, 25, 50];
+
+  // Al cumplirse el tiempo de la posta, detiene automáticamente el cronómetro y pide los metros finales.
+  useEffect(() => {
+    if (!timeUp) return;
+    if (localRef.current.legStartedAt !== null) {
+      commit({ ...localRef.current, legStartedAt: null }, false);
+    }
+    setClosing(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeUp]);
+
+  function startLeg() {
+    if (!currentMember || locked || running || timeUp) return;
+    setError(null);
+    setMessage(null);
+    commit({ ...local, legStartedAt: Date.now(), postaStartedAt: local.postaStartedAt ?? Date.now() }, false);
+  }
+
+  function finishLeg() {
+    if (!running || !currentMember || local.legStartedAt === null || timeUp) return;
+    const ts = Date.now();
+    const timeMs = ts - local.legStartedAt;
+    const leg: Leg = {
+      legNumber: completed + 1,
+      swimmerDni: currentMember.dni,
+      distanceMeters: currentMember.legMeters,
+      timeMs,
+    };
+    setMessage(
+      `Pasada ${leg.legNumber}: ${currentMember.firstName} · ${formatStopwatch(timeMs)}${nextMember ? ` · Salió ${nextMember.firstName}` : ''}`,
+    );
+    // Relevo continuo: al llegar un nadador arranca automáticamente el siguiente.
+    commit({ ...local, legs: [...local.legs, leg], legStartedAt: ts }, true);
+  }
+
+  function cancelLeg() {
+    commit({ ...local, legStartedAt: null }, false);
+  }
+
+  function undoLeg() {
+    if (running || local.legs.length === 0 || locked) return;
+    if (!window.confirm('¿Borrar la última pasada registrada?')) return;
+    commit({ ...local, legs: local.legs.slice(0, -1) }, true);
+  }
+
+  function closePosta() {
+    const finishTimeMs = local.postaStartedAt ? Math.min(Date.now() - local.postaStartedAt, postaDurationMs) : null;
+    commit(
+      {
+        ...local,
+        legStartedAt: null,
+        extraMeters: Math.max(0, Math.round(Number(closeExtra) || 0)),
+        status: closeStatus,
+        closed: true,
+        finishTimeMs,
+      },
+      true,
+    );
+    setClosing(false);
+    setMessage('Posta cerrada y guardada.');
+  }
+
+  function reopenPosta() {
+    if (!window.confirm('¿Reabrir la posta para seguir cargando pasadas?')) return;
+    commit({ ...local, closed: false, finishTimeMs: null }, true);
+  }
+
+  async function moveMember(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= members.length) return;
+    const dnis = [...dniOrder];
+    [dnis[index], dnis[target]] = [dnis[target], dnis[index]];
+    setReordering(true);
+    setError(null);
+    try {
+      await api.put(paths.order(team.id), { dnis });
+      onReordered();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  /* ----------------------------- Planilla ----------------------------- */
+
+  function updatePlanillaLeg(index: number, patch: Partial<Leg>) {
+    const legs = local.legs.map((leg, i) => (i === index ? { ...leg, ...patch } : leg));
+    commit({ ...local, legs }, false);
+  }
+
+  function addPlanillaLeg() {
+    if (size === 0) return;
+    const legNumber = local.legs.length + 1;
+    const dni = swimmerForLeg(dniOrder, legNumber) ?? dniOrder[0];
+    const member = byDni.get(dni);
+    if (!member) return;
+    commit(
+      {
+        ...local,
+        legs: [...local.legs, { legNumber, swimmerDni: dni, distanceMeters: member.legMeters, timeMs: 0 }],
+      },
+      false,
+    );
+  }
+
+  function removePlanillaLeg(index: number) {
+    const legs = local.legs.filter((_, i) => i !== index).map((leg, i) => ({ ...leg, legNumber: i + 1 }));
+    commit({ ...local, legs }, false);
+  }
+
+  function savePlanilla() {
+    setError(null);
+    const invalid = local.legs.find((leg) => leg.timeMs <= 0);
+    if (invalid) {
+      setError(`La pasada ${invalid.legNumber} no tiene tiempo cargado.`);
+      return;
+    }
+    setMessage('Planilla guardada');
+    commit({ ...local, legs: local.legs.map((leg, i) => ({ ...leg, legNumber: i + 1 })) }, true);
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && <Alert>{error}</Alert>}
+      {message && <Alert tone="green">{message}</Alert>}
+      {timeUp && <Alert tone="rose">¡Tiempo de la posta cumplido! El cronómetro se detuvo automáticamente. Indicá cuántos metros completó el último nadador para cerrar la posta.</Alert>}
+
+      {/* Reloj de la posta */}
+      <Card>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Tiempo de la posta</p>
+            <p className={`font-mono text-5xl font-bold tabular-nums ${timeUp ? 'text-rose-600' : 'text-slate-900'}`}>
+              {local.postaStartedAt ? formatStopwatch(Math.max(0, postaRemaining)) : formatStopwatch(postaDurationMs)}
+            </p>
+            <p className="text-xs text-slate-500">
+              {local.postaStartedAt
+                ? `Transcurrido ${formatStopwatch(postaElapsed)} de ${competition.postaDurationMinutes} min`
+                : `Duración: ${competition.postaDurationMinutes} min (arranca con la primera pasada)`}
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Metros acumulados</p>
+            <p className="text-3xl font-bold text-brand-700">{formatMeters(meters)}</p>
+            <p className="text-xs text-slate-500">
+              {local.legs.length} pasadas · vuelta {roundNumber}
+            </p>
+          </div>
+        </div>
+      </Card>
+
+      {/* Pasada en curso (o cierre automático al cumplirse el tiempo) */}
+      {!locked && timeUp && currentMember && (
+        <Card className="ring-2 ring-rose-400">
+          <div className="space-y-4">
+            <div className="text-center">
+              <p className="text-xs font-semibold uppercase tracking-wide text-rose-600">Tiempo cumplido · carrera detenida</p>
+              <p className="mt-1 text-2xl font-extrabold text-slate-900">
+                ¿Cuántos metros completó {currentMember.firstName} {currentMember.lastName}?
+              </p>
+              <p className="text-sm text-slate-500">Pasada de {currentMember.legMeters} m</p>
+            </div>
+
+            <div className="flex flex-wrap justify-center gap-2">
+              {partialOptions.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setCloseExtra(String(opt))}
+                  className={`rounded-xl px-5 py-3 text-lg font-bold ring-1 transition ${
+                    Number(closeExtra) === opt
+                      ? 'bg-brand-700 text-white ring-brand-700'
+                      : 'bg-white text-slate-800 ring-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt} m
+                </button>
+              ))}
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              <Field label="Metros del último tramo">
+                <Input type="number" min={0} max={currentMember.legMeters} value={closeExtra} onChange={(e) => setCloseExtra(e.target.value)} />
+              </Field>
+              <Field label="Estado">
+                <Select value={closeStatus} onChange={(e) => setCloseStatus(e.target.value as ResultStatus)}>
+                  <option value="OK">OK</option>
+                  <option value="DSQ">Descalificado (DSQ)</option>
+                  <option value="DNS">No largó (DNS)</option>
+                </Select>
+              </Field>
+              <div className="flex items-end">
+                <Button variant="danger" size="lg" className="w-full" onClick={closePosta}>
+                  Confirmar y cerrar posta
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {!locked && !timeUp && currentMember && (
+        <Card className={running ? 'ring-2 ring-emerald-400' : ''}>
+          <div className="space-y-4 text-center">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {running ? 'Nadando ahora' : 'Sale ahora'} · pasada {completed + 1} · {currentMember.legMeters} m
+              </p>
+              <p className="text-3xl font-extrabold text-slate-900">
+                {currentMember.firstName} {currentMember.lastName}
+              </p>
+              <p className="text-sm text-slate-500">
+                Puesto de salida {currentMember.order} · {currentMember.age} años
+              </p>
+            </div>
+
+            <p className={`font-mono text-6xl font-bold tabular-nums ${running ? 'text-emerald-600' : 'text-slate-300'}`}>
+              {formatStopwatch(legElapsed)}
+            </p>
+
+            {running ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_auto]">
+                <button
+                  type="button"
+                  onClick={finishLeg}
+                  className="rounded-2xl bg-rose-600 py-6 text-2xl font-extrabold text-white shadow-lg active:scale-[0.99]"
+                >
+                  ✓ Llegó{nextMember ? ` · Sale ${nextMember.firstName}` : ''}
+                </button>
+                <Button variant="secondary" size="lg" onClick={cancelLeg}>
+                  Pausar
+                </Button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={startLeg}
+                className="w-full rounded-2xl bg-emerald-600 py-6 text-2xl font-extrabold text-white shadow-lg active:scale-[0.99]"
+              >
+                {completed === 0 ? '▶ Iniciar carrera' : '▶ Reanudar pasada'}
+              </button>
+            )}
+
+            {nextMember && (
+              <p className="text-sm text-slate-500">
+                Siguiente en salir: <strong>{nextMember.firstName} {nextMember.lastName}</strong> ({nextMember.legMeters} m · vuelta {roundForLeg(completed + 2, size)})
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {locked && (
+        <Alert tone="green">
+          Posta cerrada · {formatMeters(meters)} · estado {local.status}.
+          {mode === 'organizer' ? ' Podés reabrirla para corregir.' : ''}
+        </Alert>
+      )}
+
+      {/* Orden de salida */}
+      <Card
+        title="Orden de salida"
+        actions={
+          !canReorder ? <span className="text-xs text-slate-500">Se puede cambiar antes de largar la primera pasada</span> : undefined
+        }
+      >
+        <ol className="space-y-2">
+          {members.map((m, index) => {
+            const done = local.legs.filter((l) => l.swimmerDni === m.dni).length;
+            const isCurrent = m.dni === currentDni && !locked;
+            return (
+              <li
+                key={m.dni}
+                className={`flex items-center gap-3 rounded-xl p-3 ring-1 ${isCurrent ? 'bg-emerald-50 ring-emerald-300' : 'ring-slate-200'}`}
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-800 text-lg font-bold text-white">
+                  {index + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold">
+                    {m.firstName} {m.lastName}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {m.legMeters} m por pasada · {m.age} años · pasadas hechas: {done}
+                  </p>
+                </div>
+                {canReorder && (
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="secondary" onClick={() => moveMember(index, -1)} disabled={index === 0 || reordering}>
+                      ↑
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => moveMember(index, 1)}
+                      disabled={index === members.length - 1 || reordering}
+                    >
+                      ↓
+                    </Button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </Card>
+
+      {/* Pasadas registradas / planilla */}
+      <Card
+        title={planillaMode ? 'Planilla de pasadas' : 'Pasadas registradas'}
+        actions={
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setPlanillaMode((m) => !m)}>
+              {planillaMode ? 'Ver resumen' : 'Editar planilla'}
+            </Button>
+            {!planillaMode && !locked && (
+              <Button size="sm" variant="ghost" className="text-rose-700" onClick={undoLeg} disabled={running || local.legs.length === 0}>
+                Deshacer última
+              </Button>
+            )}
+          </div>
+        }
+      >
+        {local.legs.length === 0 && !planillaMode && <p className="text-sm text-slate-500">Todavía no hay pasadas registradas.</p>}
+
+        {!planillaMode && local.legs.length > 0 && (
+          <ul className="divide-y divide-slate-100 font-mono text-sm">
+            {local.legs.map((leg) => {
+              const m = byDni.get(leg.swimmerDni);
+              return (
+                <li key={leg.legNumber} className="flex items-center justify-between py-2">
+                  <span className="font-sans">
+                    <strong>{leg.legNumber}.</strong> {m ? `${m.firstName} ${m.lastName}` : leg.swimmerDni} · {leg.distanceMeters} m
+                  </span>
+                  <span className="font-semibold">{formatSwimTime(leg.timeMs)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {planillaMode && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500">Corregí tiempos o nadadores a mano. Formato del tiempo: 28.45 o 1:05.20.</p>
+            {local.legs.map((leg, index) => (
+              <div key={index} className="grid grid-cols-2 items-end gap-2 rounded-lg border border-slate-100 p-2 sm:grid-cols-[2.5rem_1fr_5.5rem_8rem_auto] sm:border-0 sm:p-0">
+                <span className="col-span-2 text-sm font-semibold sm:col-span-1 sm:pb-2">Pasada {index + 1}</span>
+                <div className="col-span-2 sm:col-span-1">
+                  <Field label="Nadador">
+                    <Select value={leg.swimmerDni} onChange={(e) => updatePlanillaLeg(index, { swimmerDni: e.target.value })}>
+                      {members.map((m) => (
+                        <option key={m.dni} value={m.dni}>
+                          {m.firstName} {m.lastName}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                <Field label="Metros">
+                  <Select
+                    value={leg.distanceMeters}
+                    onChange={(e) => updatePlanillaLeg(index, { distanceMeters: Number(e.target.value) as LegDistance })}
+                  >
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </Select>
+                </Field>
+                <Field label="Tiempo">
+                  <PlanillaTimeInput value={leg.timeMs} onCommit={(ms) => updatePlanillaLeg(index, { timeMs: ms })} />
+                </Field>
+                <div className="col-span-2 flex justify-end sm:col-span-1">
+                  <Button size="sm" variant="ghost" className="text-rose-700" onClick={() => removePlanillaLeg(index)}>
+                    Quitar
+                  </Button>
+                </div>
+              </div>
+            ))}
+            <div className="flex justify-between">
+              <Button size="sm" variant="secondary" onClick={addPlanillaLeg}>
+                + Agregar pasada
+              </Button>
+              <Button size="sm" onClick={savePlanilla} disabled={saving}>
+                Guardar planilla
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* Cierre de la posta */}
+      <Card title="Cierre de la posta">
+        {!closing && !locked && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-slate-600">
+              Al sonar la chicharra, cerrá la posta. Si el último nadador cortó a mitad de pasada, cargá esos metros parciales.
+            </p>
+            <Button variant="danger" onClick={() => setClosing(true)} disabled={local.legs.length === 0 && !local.postaStartedAt}>
+              Cerrar posta
+            </Button>
+          </div>
+        )}
+        {closing && (
+          <div className="grid gap-3 md:grid-cols-3">
+            <Field label="Metros parciales de la última pasada">
+              <Input type="number" min={0} max={100} value={closeExtra} onChange={(e) => setCloseExtra(e.target.value)} />
+            </Field>
+            <Field label="Estado">
+              <Select value={closeStatus} onChange={(e) => setCloseStatus(e.target.value as ResultStatus)}>
+                <option value="OK">OK</option>
+                <option value="DSQ">Descalificado (DSQ)</option>
+                <option value="DNS">No largó (DNS)</option>
+              </Select>
+            </Field>
+            <div className="flex items-end gap-2">
+              <Button variant="secondary" onClick={() => setClosing(false)}>
+                Cancelar
+              </Button>
+              <Button variant="danger" onClick={closePosta}>
+                Confirmar cierre
+              </Button>
+            </div>
+          </div>
+        )}
+        {locked && mode === 'organizer' && (
+          <div className="flex justify-end">
+            <Button variant="secondary" onClick={reopenPosta}>
+              Reabrir posta
+            </Button>
+          </div>
+        )}
+      </Card>
+
+      <p className="text-center text-xs text-slate-400">
+        {saving ? 'Guardando…' : local.pendingSync ? 'Pendiente de envío (sin conexión)' : 'Todo guardado'}
+      </p>
+    </div>
+  );
+}
+
+/** Campo de tiempo de la planilla: se confirma al salir del campo. */
+function PlanillaTimeInput({ value, onCommit }: { value: number; onCommit: (ms: number) => void }) {
+  const [text, setText] = useState(value ? formatSwimTime(value) : '');
+  useEffect(() => {
+    setText(value ? formatSwimTime(value) : '');
+  }, [value]);
+  return (
+    <Input
+      className="font-mono"
+      value={text}
+      placeholder="00.00"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        const ms = parseSwimTime(text);
+        if (ms !== null && ms > 0) onCommit(ms);
+        else setText(value ? formatSwimTime(value) : '');
+      }}
+    />
+  );
+}

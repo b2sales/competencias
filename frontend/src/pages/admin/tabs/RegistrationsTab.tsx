@@ -1,0 +1,373 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import type { Competition, Registration } from '@competencias/shared';
+import { formatSwimTime, parseSwimTime, computeAge } from '@competencias/shared';
+import { api, errorMessage } from '../../../api';
+import { Alert, Button, Card, Field, Input, Select, Spinner, Table, Td, Th } from '../../../components/ui';
+import { formatDate, genderLabel } from '../../../format';
+
+export function RegistrationsTab({ competition, onChanged }: { competition: Competition; onChanged: () => void }) {
+  const [registrations, setRegistrations] = useState<Registration[] | null>(null);
+  const [search, setSearch] = useState('');
+  const [gender, setGender] = useState('');
+  const [category, setCategory] = useState('');
+  const [sort, setSort] = useState<'name' | 'time' | 'age'>('name');
+  const [editing, setEditing] = useState<Registration | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      const data = await api.get<{ registrations: Registration[] }>(`/api/competitions/${competition.id}/registrations`);
+      setRegistrations(data.registrations);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [competition.id]);
+
+  const categories = useMemo(
+    () => [...new Set((registrations ?? []).map((r) => r.individualCategoryName ?? 'Sin categoría'))].sort(),
+    [registrations],
+  );
+
+  const rows = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const filtered = (registrations ?? []).filter((r) => {
+      if (gender && r.gender !== gender) return false;
+      if (category && (r.individualCategoryName ?? 'Sin categoría') !== category) return false;
+      if (!term) return true;
+      return `${r.firstName} ${r.lastName} ${r.dni} ${r.trainingSchedule}`.toLowerCase().includes(term);
+    });
+    return filtered.sort((a, b) => {
+      if (sort === 'time') return (a.time50mFreeMs ?? Infinity) - (b.time50mFreeMs ?? Infinity);
+      if (sort === 'age') return a.computedAge - b.computedAge;
+      return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`);
+    });
+  }, [registrations, search, gender, category, sort]);
+
+  async function remove(registration: Registration) {
+    if (!window.confirm(`¿Dar de baja a ${registration.firstName} ${registration.lastName}?`)) return;
+    try {
+      await api.del(`/api/competitions/${competition.id}/registrations/${registration.dni}`);
+      await load();
+      onChanged();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  function exportCsv() {
+    const header = ['DNI', 'Apellido', 'Nombre', 'Sexo', 'Nacimiento', 'Edad', 'Categoría', 'WhatsApp', 'Horario', '50m libre', 'Pruebas'];
+    const lines = rows.map((r) =>
+      [
+        r.dni,
+        r.lastName,
+        r.firstName,
+        genderLabel(r.gender),
+        r.birthDate,
+        r.computedAge,
+        r.individualCategoryName ?? '',
+        r.whatsapp ?? '',
+        r.trainingSchedule,
+        formatSwimTime(r.time50mFreeMs),
+        r.selectedEventIds.join(' | '),
+      ]
+        .map((value) => `"${String(value).replace(/"/g, '""')}"`)
+        .join(','),
+    );
+    const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `inscriptos-${competition.name.replace(/\s+/g, '-').toLowerCase()}.csv`;
+    link.click();
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && <Alert>{error}</Alert>}
+
+      {editing && (
+        <EditRegistrationForm
+          competition={competition}
+          registration={editing}
+          onCancel={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null);
+            await load();
+            onChanged();
+          }}
+        />
+      )}
+
+      <Card
+        title={`Inscriptos (${registrations?.length ?? 0})`}
+        actions={
+          <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!registrations?.length}>
+            Exportar CSV
+          </Button>
+        }
+      >
+        <div className="mb-4 grid gap-3 md:grid-cols-4">
+          <Input placeholder="Buscar por nombre, DNI u horario" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Select value={gender} onChange={(e) => setGender(e.target.value)}>
+            <option value="">Todos los sexos</option>
+            <option value="F">Femenino</option>
+            <option value="M">Masculino</option>
+          </Select>
+          <Select value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">Todas las categorías</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </Select>
+          <Select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+            <option value="name">Ordenar por apellido</option>
+            <option value="time">Ordenar por 50m libre</option>
+            <option value="age">Ordenar por edad</option>
+          </Select>
+        </div>
+
+        {!registrations ? (
+          <Spinner />
+        ) : rows.length === 0 ? (
+          <p className="py-8 text-center text-sm text-slate-500">Todavía no hay inscriptos con esos filtros.</p>
+        ) : (
+          <>
+            <div className="space-y-3 md:hidden">
+              {rows.map((r) => (
+                <div key={r.dni} className="rounded-xl border border-slate-200 p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {r.lastName}, {r.firstName}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        DNI {r.dni} · {genderLabel(r.gender)} · {r.computedAge} años · {r.individualCategoryName ?? 'Fuera de rango'}
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-slate-700">50m: {formatSwimTime(r.time50mFreeMs)}</span>
+                  </div>
+                  {r.trainingSchedule && <p className="mt-1.5 text-xs text-slate-600">{r.trainingSchedule}</p>}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                    {r.whatsapp ? (
+                      <a
+                        href={whatsappUrl(r.whatsapp)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-xs font-medium text-emerald-700 hover:underline"
+                      >
+                        WhatsApp: {r.whatsapp}
+                      </a>
+                    ) : (
+                      <span className="text-xs text-slate-400">Sin WhatsApp</span>
+                    )}
+                    <div className="flex gap-1.5">
+                      <Button variant="secondary" size="sm" onClick={() => setEditing(r)}>
+                        Editar
+                      </Button>
+                      <Button variant="ghost" size="sm" className="text-rose-700" onClick={() => remove(r)}>
+                        Baja
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block">
+              <Table>
+                <thead className="bg-slate-50">
+                  <tr>
+                    <Th>Nadador</Th>
+                    <Th>DNI</Th>
+                    <Th>Sexo</Th>
+                    <Th>Edad</Th>
+                    <Th>Categoría</Th>
+                    <Th>WhatsApp</Th>
+                    <Th>Horario de entrenamiento</Th>
+                    <Th>50m libre</Th>
+                    {competition.type === 'INDIVIDUAL_Y_POSTAS' && <Th>Pruebas</Th>}
+                    <Th className="text-right">Acciones</Th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((r) => (
+                    <tr key={r.dni} className="hover:bg-slate-50">
+                      <Td className="font-medium">
+                        {r.lastName}, {r.firstName}
+                      </Td>
+                      <Td className="font-mono text-xs">{r.dni}</Td>
+                      <Td>{genderLabel(r.gender)}</Td>
+                      <Td>{r.computedAge}</Td>
+                      <Td>{r.individualCategoryName ?? <span className="text-slate-400">Fuera de rango</span>}</Td>
+                      <Td>
+                        {r.whatsapp ? (
+                          <a
+                            href={whatsappUrl(r.whatsapp)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-mono text-xs text-emerald-700 hover:underline"
+                          >
+                            {r.whatsapp}
+                          </a>
+                        ) : (
+                          '—'
+                        )}
+                      </Td>
+                      <Td className="max-w-xs truncate">{r.trainingSchedule || '—'}</Td>
+                      <Td className="font-mono">{formatSwimTime(r.time50mFreeMs)}</Td>
+                      {competition.type === 'INDIVIDUAL_Y_POSTAS' && (
+                        <Td>
+                          {r.selectedEventIds
+                            .map((eid) => competition.events.find((e) => e.id === eid)?.name ?? eid)
+                            .join(', ') || '—'}
+                        </Td>
+                      )}
+                      <Td className="text-right">
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(r)}>
+                          Editar
+                        </Button>
+                        <Button variant="ghost" size="sm" className="text-rose-700" onClick={() => remove(r)}>
+                          Dar de baja
+                        </Button>
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function EditRegistrationForm({
+  competition,
+  registration,
+  onCancel,
+  onSaved,
+}: {
+  competition: Competition;
+  registration: Registration;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState({
+    firstName: registration.firstName,
+    lastName: registration.lastName,
+    gender: registration.gender,
+    birthDate: registration.birthDate,
+    whatsapp: registration.whatsapp ?? '',
+    trainingSchedule: registration.trainingSchedule,
+    time50mFreeTime: formatSwimTime(registration.time50mFreeMs) === '—' ? '' : formatSwimTime(registration.time50mFreeMs),
+    selectedEventIds: registration.selectedEventIds,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const individualEvents = competition.events;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (form.time50mFreeTime && parseSwimTime(form.time50mFreeTime) === null) {
+      setError('Tiempo inválido (ej. 28.45 o 1:05.20)');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.put(`/api/competitions/${competition.id}/registrations/${registration.dni}`, form);
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const previewAge = form.birthDate ? computeAge(form.birthDate, competition.date, competition.ageCalculationMode) : null;
+
+  return (
+    <Card title={`Editar a ${registration.firstName} ${registration.lastName} · DNI ${registration.dni}`}>
+      <form onSubmit={submit} className="space-y-4">
+        {error && <Alert>{error}</Alert>}
+        <div className="grid gap-4 md:grid-cols-4">
+          <Field label="Nombre">
+            <Input value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required />
+          </Field>
+          <Field label="Apellido">
+            <Input value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required />
+          </Field>
+          <Field label="Sexo">
+            <Select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value as 'M' | 'F' })}>
+              <option value="F">Femenino</option>
+              <option value="M">Masculino</option>
+            </Select>
+          </Field>
+          <Field label="Fecha de nacimiento" hint={previewAge !== null ? `Edad: ${previewAge} años` : undefined}>
+            <Input type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} required />
+          </Field>
+          <Field label="WhatsApp">
+            <Input type="tel" value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="11 5555-1234" />
+          </Field>
+          <Field label="Horario de entrenamiento">
+            <Input value={form.trainingSchedule} onChange={(e) => setForm({ ...form, trainingSchedule: e.target.value })} />
+          </Field>
+          <Field label="Tiempo 50m libre" hint="Ej. 28.45 o 1:05.20">
+            <Input value={form.time50mFreeTime} onChange={(e) => setForm({ ...form, time50mFreeTime: e.target.value })} />
+          </Field>
+          {competition.type === 'INDIVIDUAL_Y_POSTAS' && (
+            <div className="md:col-span-2">
+              <span className="text-sm font-medium text-slate-700">Pruebas</span>
+              <div className="mt-1 flex flex-wrap gap-3">
+                {individualEvents.map((ev) => (
+                  <label key={ev.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={form.selectedEventIds.includes(ev.id)}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          selectedEventIds: e.target.checked
+                            ? [...form.selectedEventIds, ev.id]
+                            : form.selectedEventIds.filter((id) => id !== ev.id),
+                        })
+                      }
+                    />
+                    {ev.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        <p className="text-xs text-slate-500">
+          Al guardar se recalculan la edad, la categoría y los equipos donde participa el nadador.
+          Inscripto desde {formatDate(registration.registeredAt.slice(0, 10))}.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" type="button" onClick={onCancel}>
+            Cancelar
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? 'Guardando…' : 'Guardar cambios'}
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Construye el enlace wa.me limpiando símbolos; si son 10 dígitos (celular AR) antepone 549. */
+function whatsappUrl(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  const normalized = digits.length === 10 ? `549${digits}` : digits;
+  return `https://wa.me/${normalized}`;
+}

@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+/* Paleta tomada del logo de Piletas Pacífico (azul marino, azul medio y celeste). */
+@theme {
+  --color-brand-50: #eef6fb;
+  --color-brand-100: #d9ecf7;
+  --color-brand-200: #b5dcef;
+  --color-brand-300: #86c6e4;
+  --color-brand-400: #4fa9d3;
+  --color-brand-500: #2a8bbf;
+  --color-brand-600: #1f6fa3;
+  --color-brand-700: #1a5a86;
+  --color-brand-800: #164a6e;
+  --color-brand-900: #0f3a58;
+  --color-brand-950: #0b2d4f;
+  --color-navy: #0b2d4f;
+}
+
+/* Banda de color del logo (encabezados y afiche). */
+.brand-band {
+  background: linear-gradient(90deg, #0b2d4f 0%, #1f6fa3 55%, #86c6e4 100%);
+}
+
+/* Editor de texto enriquecido del afiche */
+.rich-editor {
+  min-height: 220px;
+}
+.rich-editor h2 {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0.6rem 0 0.3rem;
+}
+.rich-editor h3 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  margin: 0.5rem 0 0.25rem;
+}
+.rich-editor ul {
+  list-style: disc;
+  padding-left: 1.4rem;
+}
+.rich-editor ol {
+  list-style: decimal;
+  padding-left: 1.4rem;
+}
+
+/* Afiche: mismo formato en pantalla y en impresión A4 */
+.poster {
+  width: 100%;
+  max-width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto;
+  background: white;
+  padding: 14mm;
+  box-sizing: border-box;
+}
+.poster .poster-body h2 {
+  font-size: 20pt;
+  font-weight: 700;
+  margin: 8pt 0 4pt;
+}
+.poster .poster-body h3 {
+  font-size: 15pt;
+  font-weight: 700;
+  margin: 6pt 0 3pt;
+}
+.poster .poster-body p,
+.poster .poster-body li {
+  font-size: 12pt;
+  line-height: 1.45;
+}
+.poster .poster-body ul {
+  list-style: disc;
+  padding-left: 18pt;
+}
+.poster .poster-body ol {
+  list-style: decimal;
+  padding-left: 18pt;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  /* Que se impriman los colores de la banda y del encabezado */
+  .brand-band,
+  #poster-print-area * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body * {
+    visibility: hidden;
+  }
+  #poster-print-area,
+  #poster-print-area * {
+    visibility: visible;
+  }
+  #poster-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

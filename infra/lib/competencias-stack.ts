@@ -1,0 +1,301 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as cdk from 'aws-cdk-lib';
+import { Construct } from 'constructs';
+import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
+import * as apigwIntegrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as apigwAuthorizers from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as route53Targets from 'aws-cdk-lib/aws-route53-targets';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+
+export interface CompetenciasStackProps extends cdk.StackProps {
+  /** Mail verificado en SES desde el que salen los códigos de los profesores. */
+  sesFromEmail: string;
+  /** Dominio personalizado opcional para CloudFront (ej. competencias.b2sales.io). */
+  domainName?: string;
+  /** ID de la Hosted Zone en Route 53 (requerido si se indica domainName). */
+  hostedZoneId?: string;
+  /** Nombre de la Hosted Zone en Route 53 (ej. b2sales.io). */
+  hostedZoneName?: string;
+}
+
+/**
+ * Stack único y serverless:
+ * CloudFront -> S3 (SPA) y /api/* -> API Gateway HTTP API -> Lambda -> DynamoDB.
+ * Todo en modo pay-per-use para minimizar el costo mensual.
+ */
+export class CompetenciasStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: CompetenciasStackProps) {
+    super(scope, id, props);
+
+    const root = path.resolve(__dirname, '..', '..');
+    const frontendDist = path.join(root, 'frontend', 'dist');
+    const backendEntry = path.join(root, 'backend', 'src', 'index.ts');
+
+    if (!fs.existsSync(path.join(frontendDist, 'index.html'))) {
+      throw new Error('Falta el build del frontend. Ejecutá `npm run build -w frontend` antes de synth/deploy.');
+    }
+
+    /* ----------------------------- DynamoDB ----------------------------- */
+
+    const table = new dynamodb.Table(this, 'CompetenciasTable', {
+      tableName: 'CompetenciasNatacion',
+      partitionKey: { name: 'PK', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'SK', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'ttl',
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    table.addGlobalSecondaryIndex({
+      indexName: 'GSI1',
+      partitionKey: { name: 'GSI1PK', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'GSI1SK', type: dynamodb.AttributeType.STRING },
+      projectionType: dynamodb.ProjectionType.ALL,
+    });
+
+    /* ------------------------------ Cognito ----------------------------- */
+
+    // Organizadores: cuentas creadas por el administrador (sin registro público).
+    const userPool = new cognito.UserPool(this, 'OrganizersUserPool', {
+      userPoolName: 'competencias-natacion-organizadores',
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      autoVerify: { email: true },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      passwordPolicy: {
+        minLength: 10,
+        requireLowercase: true,
+        requireUppercase: false,
+        requireDigits: true,
+        requireSymbols: false,
+      },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    const userPoolClient = userPool.addClient('WebClient', {
+      generateSecret: false,
+      preventUserExistenceErrors: true,
+      authFlows: { userSrp: true, userPassword: false },
+      accessTokenValidity: cdk.Duration.hours(8),
+      idTokenValidity: cdk.Duration.hours(8),
+      refreshTokenValidity: cdk.Duration.days(30),
+    });
+
+    /* ------------------------- Secreto de sesión ------------------------ */
+
+    // Clave HMAC para códigos de profesores y JWT de sesión (Secrets Manager).
+    const sessionSecret = new secretsmanager.Secret(this, 'SessionSecret', {
+      description: 'Clave de firma para sesiones de profesores cronometristas',
+      generateSecretString: { excludePunctuation: true, passwordLength: 64 },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    /* ------------------------------ Lambda ------------------------------ */
+
+    const apiLogGroup = new logs.LogGroup(this, 'ApiFunctionLogs', {
+      retention: logs.RetentionDays.ONE_MONTH,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    const apiFunction = new NodejsFunction(this, 'ApiFunction', {
+      entry: backendEntry,
+      handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(15),
+      logGroup: apiLogGroup,
+      environment: {
+        TABLE_NAME: table.tableName,
+        SESSION_SECRET_ARN: sessionSecret.secretArn,
+        SES_FROM_EMAIL: props.sesFromEmail,
+        NODE_OPTIONS: '--enable-source-maps',
+      },
+      bundling: {
+        minify: true,
+        sourceMap: true,
+        target: 'node22',
+        // Monorepo: el bundle incluye @competencias/shared desde el workspace.
+        externalModules: [],
+      },
+      projectRoot: root,
+      depsLockFilePath: path.join(root, 'package-lock.json'),
+    });
+
+    table.grantReadWriteData(apiFunction);
+    sessionSecret.grantRead(apiFunction);
+    apiFunction.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['ses:SendEmail'],
+        resources: ['*'],
+      }),
+    );
+
+    /* ---------------------------- API Gateway --------------------------- */
+
+    const httpApi = new apigw.HttpApi(this, 'HttpApi', {
+      apiName: 'competencias-natacion-api',
+      description: 'API de competencias de natación',
+      createDefaultStage: false,
+    });
+
+    new apigw.HttpStage(this, 'DefaultStage', {
+      httpApi,
+      stageName: '$default',
+      autoDeploy: true,
+      throttle: { rateLimit: 20, burstLimit: 40 },
+    });
+
+    const integration = new apigwIntegrations.HttpLambdaIntegration('ApiIntegration', apiFunction);
+    const organizerAuthorizer = new apigwAuthorizers.HttpUserPoolAuthorizer('OrganizerAuthorizer', userPool, {
+      userPoolClients: [userPoolClient],
+    });
+
+    // Rutas públicas (QR de inscripción y login de profesores): sin credenciales.
+    httpApi.addRoutes({
+      path: '/api/public/{proxy+}',
+      methods: [apigw.HttpMethod.ANY],
+      integration,
+    });
+    httpApi.addRoutes({
+      path: '/api/teacher-auth/{proxy+}',
+      methods: [apigw.HttpMethod.ANY],
+      integration,
+    });
+    // Cronometraje de profesores: el JWT de sesión propio se valida dentro de la Lambda.
+    httpApi.addRoutes({
+      path: '/api/timekeeper/{proxy+}',
+      methods: [apigw.HttpMethod.ANY],
+      integration,
+    });
+    // Resto de la API: solo organizadores autenticados con Cognito.
+    httpApi.addRoutes({
+      path: '/api/{proxy+}',
+      methods: [apigw.HttpMethod.ANY],
+      integration,
+      authorizer: organizerAuthorizer,
+    });
+
+    /* ------------------------ S3 + CloudFront --------------------------- */
+
+    const siteBucket = new s3.Bucket(this, 'SiteBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+    });
+
+    const apiDomain = cdk.Fn.select(2, cdk.Fn.split('/', httpApi.apiEndpoint));
+
+    const customDomain =
+      props.domainName && props.hostedZoneId && props.hostedZoneName
+        ? (() => {
+            const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'HostedZone', {
+              hostedZoneId: props.hostedZoneId,
+              zoneName: props.hostedZoneName,
+            });
+            const certificate = new acm.Certificate(this, 'SiteCertificate', {
+              domainName: props.domainName,
+              validation: acm.CertificateValidation.fromDns(zone),
+            });
+            return { zone, certificate, domainName: props.domainName };
+          })()
+        : undefined;
+
+    const spaRewrite = new cloudfront.Function(this, 'SpaRewriteFunction', {
+      comment: 'Reescribe rutas de la SPA a /index.html sin afectar /api/*',
+      code: cloudfront.FunctionCode.fromInline(
+        'function handler(event) { var req = event.request; if (!req.uri.includes(".")) { req.uri = "/index.html"; } return req; }',
+      ),
+    });
+
+    const distribution = new cloudfront.Distribution(this, 'SiteDistribution', {
+      comment: 'Competencias de natación',
+      defaultRootObject: 'index.html',
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
+      ...(customDomain
+        ? {
+            domainNames: [customDomain.domainName],
+            certificate: customDomain.certificate,
+            minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
+          }
+        : {}),
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+        functionAssociations: [
+          {
+            function: spaRewrite,
+            eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
+          },
+        ],
+      },
+      additionalBehaviors: {
+        '/api/*': {
+          origin: new origins.HttpOrigin(apiDomain),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+        },
+      },
+    });
+
+    if (customDomain) {
+      const target = route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(distribution));
+      new route53.ARecord(this, 'SiteAliasRecord', {
+        zone: customDomain.zone,
+        recordName: customDomain.domainName,
+        target,
+      });
+      new route53.AaaaRecord(this, 'SiteAliasRecordV6', {
+        zone: customDomain.zone,
+        recordName: customDomain.domainName,
+        target,
+      });
+    }
+
+    // Configuración pública del frontend (IDs de Cognito, región) generada en el deploy.
+    new s3deploy.BucketDeployment(this, 'DeploySite', {
+      sources: [
+        s3deploy.Source.asset(frontendDist),
+        s3deploy.Source.jsonData('config.json', {
+          region: this.region,
+          userPoolId: userPool.userPoolId,
+          userPoolClientId: userPoolClient.userPoolClientId,
+          apiBaseUrl: '/api',
+        }),
+      ],
+      destinationBucket: siteBucket,
+      distribution,
+      distributionPaths: ['/*'],
+      memoryLimit: 512,
+    });
+
+    /* ------------------------------ Outputs ----------------------------- */
+
+    new cdk.CfnOutput(this, 'SiteUrl', {
+      value: `https://${customDomain ? customDomain.domainName : distribution.distributionDomainName}`,
+      description: 'URL del panel y del formulario QR',
+    });
+    new cdk.CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
+    new cdk.CfnOutput(this, 'UserPoolClientId', { value: userPoolClient.userPoolClientId });
+    new cdk.CfnOutput(this, 'ApiUrl', { value: httpApi.apiEndpoint });
+    new cdk.CfnOutput(this, 'TableName', { value: table.tableName });
+  }
+}

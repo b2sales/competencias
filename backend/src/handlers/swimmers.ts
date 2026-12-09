@@ -1,0 +1,124 @@
+import { formatSwimTime, parseSwimTime, swimmerProfileInputSchema, type SwimmerProfileInput } from '@competencias/shared';
+import { type Ctx } from './context.js';
+import { getItem, queryGsi1, updateFields } from '../db.js';
+import { keys, gsi } from '../keys.js';
+import { applyCompetitionRules, loadCompetition, stripKeys } from '../domain.js';
+import { saveSwimmerProfile } from '../swimmerProfile.js';
+import { conflict, notFound, ok } from '../http.js';
+
+interface SwimmerView {
+  dni: string;
+  firstName: string;
+  lastName: string;
+  gender: 'M' | 'F';
+  birthDate: string;
+  whatsapp: string;
+  trainingSchedule: string;
+  time50mFreeMs: number | null;
+  updatedAt: string | null;
+}
+
+function toView(item: Record<string, any>): SwimmerView {
+  return {
+    dni: String(item.dni),
+    firstName: item.firstName,
+    lastName: item.lastName,
+    gender: item.gender,
+    birthDate: item.birthDate,
+    whatsapp: item.whatsapp ?? '',
+    trainingSchedule: item.trainingSchedule ?? '',
+    time50mFreeMs: item.time50mFreeMs ?? null,
+    updatedAt: item.updatedAt ?? null,
+  };
+}
+
+function toProfileData(input: SwimmerProfileInput) {
+  return {
+    dni: input.dni,
+    firstName: input.firstName,
+    lastName: input.lastName,
+    gender: input.gender,
+    birthDate: input.birthDate,
+    whatsapp: input.whatsapp,
+    trainingSchedule: input.trainingSchedule,
+    time50mFreeMs: parseSwimTime(input.time50mFreeTime),
+  };
+}
+
+/** Padrón global de nadadores, ordenado por apellido y nombre. */
+export async function listSwimmers() {
+  const items = await queryGsi1(gsi.swimmers);
+  const swimmers = items
+    .map((item) => toView(stripKeys<Record<string, any>>(item)))
+    .sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'es'));
+  return ok({ swimmers });
+}
+
+/** Alta manual de un nadador en el padrón (sin pasar por una competencia). */
+export async function createSwimmer({ body }: Ctx) {
+  const input = swimmerProfileInputSchema.parse(body);
+  const existing = await getItem(keys.swimmerProfile(input.dni).PK, keys.swimmerProfile(input.dni).SK);
+  if (existing) throw conflict('Ya hay un nadador cargado con ese DNI. Editalo desde la lista.');
+  await saveSwimmerProfile(toProfileData(input));
+  return ok({ swimmer: await readSwimmer(input.dni) }, 201);
+}
+
+/** Edición de un nadador del padrón. El DNI de la ruta manda sobre el del body. */
+export async function updateSwimmer({ params, body }: Ctx) {
+  const k = keys.swimmerProfile(params.dni);
+  const existing = await getItem(k.PK, k.SK);
+  if (!existing) throw notFound('No existe un nadador con ese DNI');
+
+  const merged = {
+    firstName: existing.firstName,
+    lastName: existing.lastName,
+    gender: existing.gender,
+    birthDate: existing.birthDate,
+    whatsapp: existing.whatsapp ?? '',
+    trainingSchedule: existing.trainingSchedule ?? '',
+    time50mFreeTime: existing.time50mFreeMs ? formatSwimTime(existing.time50mFreeMs) : '',
+    ...((body ?? {}) as Record<string, unknown>),
+    dni: params.dni,
+  };
+  const input = swimmerProfileInputSchema.parse(merged);
+  const data = toProfileData(input);
+  await saveSwimmerProfile(data);
+
+  // Propaga los cambios a todas las inscripciones existentes de este nadador
+  // para que sea indistinto editarlo desde Nadadores o desde una competencia.
+  const regItems = await queryGsi1(gsi.swimmerPartition(params.dni), 'REG#');
+  const now = new Date().toISOString();
+  const affectedCompIds = new Set<string>();
+  for (const reg of regItems) {
+    await updateFields(reg.PK, reg.SK, {
+      firstName: data.firstName,
+      lastName: data.lastName,
+      gender: data.gender,
+      birthDate: data.birthDate,
+      whatsapp: data.whatsapp,
+      trainingSchedule: data.trainingSchedule,
+      time50mFreeMs: data.time50mFreeMs,
+      updatedAt: now,
+    });
+    if (typeof reg.PK === 'string' && reg.PK.startsWith('COMP#')) {
+      affectedCompIds.add(reg.PK.slice('COMP#'.length));
+    }
+  }
+  for (const compId of affectedCompIds) {
+    try {
+      const comp = await loadCompetition(compId);
+      await applyCompetitionRules(comp);
+    } catch {
+      // Si la competencia fue borrada, seguimos con las demás.
+    }
+  }
+
+  return ok({ swimmer: await readSwimmer(params.dni) });
+}
+
+async function readSwimmer(dni: string): Promise<SwimmerView> {
+  const k = keys.swimmerProfile(dni);
+  const item = await getItem(k.PK, k.SK);
+  if (!item) throw notFound('No existe un nadador con ese DNI');
+  return toView(item);
+}

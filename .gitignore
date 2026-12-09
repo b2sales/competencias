@@ -1,0 +1,10 @@
+node_modules/
+dist/
+cdk.out/
+.env
+.env.local
+*.log
+.DS_Store
+coverage/
+public/config.json
+infra/cdk-outputs.json

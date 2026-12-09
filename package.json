@@ -1,0 +1,22 @@
+{
+  "name": "competencias-natacion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sistema serverless para inscripciones, equipos, cronometraje y estadísticas de competencias de natación",
+  "workspaces": [
+    "packages/shared",
+    "backend",
+    "frontend",
+    "infra"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck -w packages/shared -w backend -w frontend -w infra",
+    "test": "npm run test -w packages/shared -w backend",
+    "build": "npm run build -w backend && npm run build -w frontend && npm run build -w infra",
+    "synth": "npm run synth -w infra",
+    "deploy": "npm run build && npm run deploy -w infra"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

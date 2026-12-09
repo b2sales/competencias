@@ -1,0 +1,76 @@
+import { fetchAuthSession } from 'aws-amplify/auth';
+import { getTeacherSession } from './session';
+
+export class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+/**
+ * Cliente HTTP del panel. Elige el token según la ruta:
+ * - /api/timekeeper/* usa la sesión del profesor cronometrista.
+ * - el resto usa el ID token de Cognito del organizador (si existe).
+ */
+async function authorizationHeader(path: string): Promise<string | undefined> {
+  if (path.startsWith('/api/timekeeper')) {
+    const session = getTeacherSession();
+    return session ? `Bearer ${session.token}` : undefined;
+  }
+  if (path.startsWith('/api/public') || path.startsWith('/api/teacher-auth')) return undefined;
+  try {
+    const session = await fetchAuthSession();
+    const token = session.tokens?.idToken?.toString();
+    return token ? `Bearer ${token}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function request<T = any>(path: string, options: { method?: Method; body?: unknown } = {}): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const auth = await authorizationHeader(path);
+  if (auth) headers.authorization = auth;
+
+  const response = await fetch(path, {
+    method: options.method ?? 'GET',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  if (response.status === 204) return undefined as T;
+
+  const text = await response.text();
+  const data = text ? safeJson(text) : {};
+  if (!response.ok) {
+    const message = (data as { message?: string }).message ?? `Error ${response.status}`;
+    throw new HttpError(response.status, message);
+  }
+  return data as T;
+}
+
+function safeJson(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: 'Respuesta inesperada del servidor' };
+  }
+}
+
+export const api = {
+  get: <T = any>(path: string) => request<T>(path),
+  post: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
+  put: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
+  del: <T = any>(path: string) => request<T>(path, { method: 'DELETE' }),
+};
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return 'Ocurrió un error inesperado';
+}
