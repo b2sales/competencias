@@ -5,16 +5,20 @@ import { api, errorMessage } from '../../api';
 import { Alert, Badge, Button, Card, PageTitle, Select, Spinner, Table, Td, Th } from '../../components/ui';
 import { formatDate, statusLabel, typeLabel } from '../../format';
 
+interface CompetitionWithCounts extends Competition {
+  counts?: { registrations: number; teams: number; unassigned: number };
+}
+
 export function CompetitionsListPage() {
   const navigate = useNavigate();
-  const [competitions, setCompetitions] = useState<Competition[] | null>(null);
+  const [competitions, setCompetitions] = useState<CompetitionWithCounts[] | null>(null);
   const [status, setStatus] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function load() {
     try {
-      const data = await api.get<{ competitions: Competition[] }>('/api/competitions');
+      const data = await api.get<{ competitions: CompetitionWithCounts[] }>('/api/competitions');
       setCompetitions(data.competitions);
     } catch (err) {
       setError(errorMessage(err));
@@ -111,6 +115,15 @@ export function CompetitionsListPage() {
                   <p className="mt-1 text-xs text-slate-500">
                     {formatDate(competition.date)} · {typeLabel(competition.type)}
                   </p>
+                  {competition.counts && (
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                      <Badge tone="slate">{competition.counts.registrations} anotados</Badge>
+                      <Badge tone="sky">{competition.counts.teams} equipos</Badge>
+                      <Badge tone={competition.counts.unassigned > 0 ? 'amber' : 'green'}>
+                        {competition.counts.unassigned} sin equipo
+                      </Badge>
+                    </div>
+                  )}
                   {competition.status === 'OPEN' && competition.registrationDeadline < todayART() && (
                     <div className="mt-1.5">
                       <Badge tone="rose">Plazo vencido</Badge>
@@ -143,6 +156,9 @@ export function CompetitionsListPage() {
                     <Th>Competencia</Th>
                     <Th>Fecha</Th>
                     <Th>Modalidad</Th>
+                    <Th>Anotados</Th>
+                    <Th>Equipos</Th>
+                    <Th>Sin equipo</Th>
                     <Th>Estado</Th>
                     <Th className="text-right">Acciones</Th>
                   </tr>
@@ -157,6 +173,13 @@ export function CompetitionsListPage() {
                       </Td>
                       <Td>{formatDate(competition.date)}</Td>
                       <Td>{typeLabel(competition.type)}</Td>
+                      <Td className="font-medium">{competition.counts?.registrations ?? 0}</Td>
+                      <Td className="font-medium">{competition.counts?.teams ?? 0}</Td>
+                      <Td>
+                        <Badge tone={(competition.counts?.unassigned ?? 0) > 0 ? 'amber' : 'green'}>
+                          {competition.counts?.unassigned ?? 0}
+                        </Badge>
+                      </Td>
                       <Td>
                         <div className="flex flex-wrap gap-1">
                           <Badge tone={competition.status === 'OPEN' ? 'green' : competition.status === 'CLOSED' ? 'amber' : 'slate'}>

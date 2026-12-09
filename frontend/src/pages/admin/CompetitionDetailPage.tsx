@@ -27,12 +27,12 @@ export function CompetitionDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = (searchParams.get('tab') as TabKey) || 'afiche';
   const [competition, setCompetition] = useState<Competition | null>(null);
-  const [counts, setCounts] = useState<{ registrations: number; teams: number } | null>(null);
+  const [counts, setCounts] = useState<{ registrations: number; teams: number; unassigned: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const data = await api.get<{ competition: Competition; counts: { registrations: number; teams: number } }>(
+      const data = await api.get<{ competition: Competition; counts: { registrations: number; teams: number; unassigned: number } }>(
         `/api/competitions/${id}`,
       );
       setCompetition(data.competition);
@@ -78,7 +78,7 @@ export function CompetitionDetailPage() {
             {deadlinePassed && <Badge tone="rose">Plazo vencido</Badge>}
             {counts && (
               <span className="text-xs text-slate-500">
-                {counts.registrations} inscriptos · {counts.teams} equipos
+                {counts.registrations} anotados · {counts.teams} equipos · {counts.unassigned} sin equipo
               </span>
             )}
           </span>

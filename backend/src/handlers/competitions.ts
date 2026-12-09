@@ -45,18 +45,40 @@ import { badRequest, conflict, noContent, ok, unprocessable } from '../http.js';
 /*                                ABM Competencias                             */
 /* -------------------------------------------------------------------------- */
 
+function computeCompetitionCounts(registrations: Registration[], teams: Team[]) {
+  const assignedDnis = new Set<string>();
+  for (const team of teams) {
+    for (const m of team.members) assignedDnis.add(m.dni);
+  }
+  const unassigned = registrations.filter((r) => !assignedDnis.has(r.dni)).length;
+  return {
+    registrations: registrations.length,
+    teams: teams.length,
+    unassigned,
+  };
+}
+
 export async function listCompetitions() {
   const items = await queryGsi1(gsi.competitions);
-  return ok({ competitions: items.map((item) => stripKeys<Competition>(item)) });
+  const competitions = await Promise.all(
+    items.map(async (item) => {
+      const comp = stripKeys<Competition>(item);
+      const [registrations, teams] = await Promise.all([loadRegistrations(comp.id), loadTeams(comp.id)]);
+      return {
+        ...comp,
+        counts: computeCompetitionCounts(registrations, teams),
+      };
+    }),
+  );
+  return ok({ competitions });
 }
 
 export async function getCompetition({ params }: Ctx) {
   const competition = await loadCompetition(params.id);
-  const registrations = await loadRegistrations(competition.id);
-  const teams = await loadTeams(competition.id);
+  const [registrations, teams] = await Promise.all([loadRegistrations(competition.id), loadTeams(competition.id)]);
   return ok({
     competition,
-    counts: { registrations: registrations.length, teams: teams.length },
+    counts: computeCompetitionCounts(registrations, teams),
   });
 }
 
