@@ -125,6 +125,7 @@ export const registrationInputSchema = z
     trainingSchedule: z.string().trim().max(300).default(''),
     time50mFreeTime: optionalSwimTime,
     selectedEventIds: z.array(z.string().min(1)).max(40).default([]),
+    paid: z.boolean().optional(),
   })
   .refine((v) => v.birthDate <= new Date().toISOString().slice(0, 10), {
     message: 'La fecha de nacimiento no puede ser futura',

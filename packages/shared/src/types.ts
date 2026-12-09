@@ -75,6 +75,8 @@ export interface Registration {
   trainingSchedule: string;
   time50mFreeMs: number | null;
   selectedEventIds: string[];
+  /** Si el nadador ya pagó la inscripción en esta competencia. */
+  paid?: boolean;
   registeredAt: string;
   updatedAt: string;
 }

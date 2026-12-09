@@ -69,6 +69,8 @@ export async function registerSwimmer({ params, body }: Ctx) {
     trainingSchedule: input.trainingSchedule,
     time50mFreeMs: parseSwimTime(input.time50mFreeTime),
     selectedEventIds: input.selectedEventIds,
+    // La inscripción desde el QR nunca nace pagada: el pago lo marca el organizador.
+    paid: false,
     registeredAt: now,
     updatedAt: now,
     ...deriveRegistration(competition, input),

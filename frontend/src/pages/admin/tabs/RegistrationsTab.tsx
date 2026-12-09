@@ -11,6 +11,8 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
   const [gender, setGender] = useState('');
   const [category, setCategory] = useState('');
   const [sort, setSort] = useState<'name' | 'time' | 'age'>('name');
+  const [payment, setPayment] = useState<'' | 'paid' | 'pending'>('');
+  const [togglingDni, setTogglingDni] = useState<string | null>(null);
   const [editing, setEditing] = useState<Registration | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,11 +35,15 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
     [registrations],
   );
 
+  const paidCount = useMemo(() => (registrations ?? []).filter((r) => r.paid).length, [registrations]);
+
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
     const filtered = (registrations ?? []).filter((r) => {
       if (gender && r.gender !== gender) return false;
       if (category && (r.individualCategoryName ?? 'Sin categoría') !== category) return false;
+      if (payment === 'paid' && !r.paid) return false;
+      if (payment === 'pending' && r.paid) return false;
       if (!term) return true;
       return `${r.firstName} ${r.lastName} ${r.dni} ${r.trainingSchedule}`.toLowerCase().includes(term);
     });
@@ -46,7 +52,23 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
       if (sort === 'age') return a.computedAge - b.computedAge;
       return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`);
     });
-  }, [registrations, search, gender, category, sort]);
+  }, [registrations, search, gender, category, payment, sort]);
+
+  async function togglePaid(registration: Registration) {
+    setTogglingDni(registration.dni);
+    setError(null);
+    try {
+      const data = await api.put<{ registration: Registration }>(
+        `/api/competitions/${competition.id}/registrations/${registration.dni}`,
+        { paid: !registration.paid },
+      );
+      setRegistrations((prev) => (prev ?? []).map((r) => (r.dni === registration.dni ? { ...r, paid: data.registration.paid } : r)));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setTogglingDni(null);
+    }
+  }
 
   async function remove(registration: Registration) {
     if (!window.confirm(`¿Dar de baja a ${registration.firstName} ${registration.lastName}?`)) return;
@@ -103,19 +125,24 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
       )}
 
       <Card
-        title={`Inscriptos (${registrations?.length ?? 0})`}
+        title={`Inscriptos (${registrations?.length ?? 0}) · Pagaron ${paidCount}`}
         actions={
           <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!registrations?.length}>
             Exportar CSV
           </Button>
         }
       >
-        <div className="mb-4 grid gap-3 md:grid-cols-4">
+        <div className="mb-4 grid gap-3 md:grid-cols-5">
           <Input placeholder="Buscar por nombre, DNI u horario" value={search} onChange={(e) => setSearch(e.target.value)} />
           <Select value={gender} onChange={(e) => setGender(e.target.value)}>
             <option value="">Todos los sexos</option>
             <option value="F">Femenino</option>
             <option value="M">Masculino</option>
+          </Select>
+          <Select value={payment} onChange={(e) => setPayment(e.target.value as typeof payment)}>
+            <option value="">Todos los pagos</option>
+            <option value="paid">Pagó</option>
+            <option value="pending">Pendiente</option>
           </Select>
           <Select value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="">Todas las categorías</option>
@@ -166,7 +193,8 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
                     ) : (
                       <span className="text-xs text-slate-400">Sin WhatsApp</span>
                     )}
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <PaymentToggle registration={r} busy={togglingDni === r.dni} onToggle={() => togglePaid(r)} />
                       <Button variant="secondary" size="sm" onClick={() => setEditing(r)}>
                         Editar
                       </Button>
@@ -191,6 +219,7 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
                     <Th>WhatsApp</Th>
                     <Th>Horario de entrenamiento</Th>
                     <Th>50m libre</Th>
+                    <Th>Pago</Th>
                     {competition.type === 'INDIVIDUAL_Y_POSTAS' && <Th>Pruebas</Th>}
                     <Th className="text-right">Acciones</Th>
                   </tr>
@@ -221,6 +250,9 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
                       </Td>
                       <Td className="max-w-xs truncate">{r.trainingSchedule || '—'}</Td>
                       <Td className="font-mono">{formatSwimTime(r.time50mFreeMs)}</Td>
+                      <Td>
+                        <PaymentToggle registration={r} busy={togglingDni === r.dni} onToggle={() => togglePaid(r)} />
+                      </Td>
                       {competition.type === 'INDIVIDUAL_Y_POSTAS' && (
                         <Td>
                           {r.selectedEventIds
@@ -268,6 +300,7 @@ function EditRegistrationForm({
     trainingSchedule: registration.trainingSchedule,
     time50mFreeTime: formatSwimTime(registration.time50mFreeMs) === '—' ? '' : formatSwimTime(registration.time50mFreeMs),
     selectedEventIds: registration.selectedEventIds,
+    paid: registration.paid ?? false,
   });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -323,6 +356,17 @@ function EditRegistrationForm({
           <Field label="Tiempo 50m libre" hint="Ej. 28.45 o 1:05.20">
             <Input value={form.time50mFreeTime} onChange={(e) => setForm({ ...form, time50mFreeTime: e.target.value })} />
           </Field>
+          <div className="flex items-end md:col-span-4">
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={form.paid}
+                onChange={(e) => setForm({ ...form, paid: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Pagó la inscripción
+            </label>
+          </div>
           {competition.type === 'INDIVIDUAL_Y_POSTAS' && (
             <div className="md:col-span-2">
               <span className="text-sm font-medium text-slate-700">Pruebas</span>
@@ -362,6 +406,34 @@ function EditRegistrationForm({
         </div>
       </form>
     </Card>
+  );
+}
+
+/** Badge clicable que alterna el estado de pago en un clic. */
+function PaymentToggle({
+  registration,
+  busy,
+  onToggle,
+}: {
+  registration: Registration;
+  busy: boolean;
+  onToggle: () => void;
+}) {
+  const paid = registration.paid === true;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      disabled={busy}
+      title={paid ? 'Marcar como pendiente de pago' : 'Marcar como pagado'}
+      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+        paid
+          ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+          : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+      }`}
+    >
+      {busy ? 'Guardando…' : paid ? 'Pagó' : 'Pendiente'}
+    </button>
   );
 }
 

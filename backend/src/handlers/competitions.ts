@@ -184,6 +184,7 @@ export async function updateRegistration({ params, body }: Ctx) {
     trainingSchedule: existing.trainingSchedule,
     time50mFreeTime: existing.time50mFreeMs ? formatSwimTime(existing.time50mFreeMs) : '',
     selectedEventIds: existing.selectedEventIds,
+    paid: existing.paid ?? false,
     ...((body ?? {}) as Record<string, unknown>),
     dni,
   };
@@ -202,6 +203,7 @@ export async function updateRegistration({ params, body }: Ctx) {
     trainingSchedule: input.trainingSchedule,
     time50mFreeMs: parseSwimTime(input.time50mFreeTime),
     selectedEventIds: input.selectedEventIds,
+    paid: input.paid ?? existing.paid ?? false,
     registeredAt: existing.registeredAt,
     updatedAt: now,
     ...derived,
