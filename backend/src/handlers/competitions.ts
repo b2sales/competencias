@@ -37,7 +37,7 @@ import {
   saveTeamPosition,
   stripKeys,
 } from '../domain.js';
-import { deleteItem, getItem, putItem, queryGsi1, updateFields } from '../db.js';
+import { deleteItem, getItem, isConditionalCheckFailed, putItem, queryGsi1, updateFields } from '../db.js';
 import { gsi, keys } from '../keys.js';
 import { badRequest, conflict, noContent, ok, unprocessable } from '../http.js';
 
@@ -168,6 +168,61 @@ export async function listRegistrations({ params }: Ctx) {
   const competition = await loadCompetition(params.id);
   const registrations = await loadRegistrations(competition.id);
   return ok({ registrations });
+}
+
+/** Alta manual de inscripto por el organizador (funciona incluso con inscripción cerrada). */
+export async function createRegistration({ params, body }: Ctx) {
+  const competition = await loadCompetition(params.id);
+  const input = registrationInputSchema.parse(body);
+  assertSelectedEvents(competition, input.selectedEventIds);
+
+  const now = new Date().toISOString();
+  const registration: Registration = {
+    dni: input.dni,
+    firstName: input.firstName,
+    lastName: input.lastName,
+    gender: input.gender,
+    birthDate: input.birthDate,
+    whatsapp: input.whatsapp,
+    trainingSchedule: input.trainingSchedule,
+    time50mFreeMs: parseSwimTime(input.time50mFreeTime),
+    selectedEventIds: input.selectedEventIds,
+    paid: input.paid ?? false,
+    registeredAt: now,
+    updatedAt: now,
+    ...deriveRegistration(competition, input),
+  };
+
+  try {
+    await putItem(
+      {
+        ...keys.registration(competition.id, input.dni),
+        entityType: 'REGISTRATION',
+        GSI1PK: gsi.swimmerPartition(input.dni),
+        GSI1SK: `REG#${competition.date}#${competition.id}`,
+        ...registration,
+      },
+      { ifNotExists: true },
+    );
+  } catch (error) {
+    if (isConditionalCheckFailed(error)) {
+      throw conflict('Ese DNI ya está inscripto en esta competencia.');
+    }
+    throw error;
+  }
+
+  await saveSwimmerProfile({
+    dni: input.dni,
+    firstName: registration.firstName,
+    lastName: registration.lastName,
+    gender: registration.gender,
+    birthDate: registration.birthDate,
+    whatsapp: registration.whatsapp ?? '',
+    trainingSchedule: registration.trainingSchedule,
+    time50mFreeMs: registration.time50mFreeMs,
+  });
+
+  return ok({ registration }, 201);
 }
 
 export async function updateRegistration({ params, body }: Ctx) {

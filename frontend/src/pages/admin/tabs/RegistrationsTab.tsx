@@ -13,6 +13,7 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
   const [sort, setSort] = useState<'name' | 'time' | 'age'>('name');
   const [payment, setPayment] = useState<'' | 'paid' | 'pending'>('');
   const [togglingDni, setTogglingDni] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Registration | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -111,6 +112,19 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
     <div className="space-y-4">
       {error && <Alert>{error}</Alert>}
 
+      {adding && (
+        <AddRegistrationForm
+          competition={competition}
+          existingDnis={new Set((registrations ?? []).map((r) => r.dni))}
+          onCancel={() => setAdding(false)}
+          onSaved={async () => {
+            setAdding(false);
+            await load();
+            onChanged();
+          }}
+        />
+      )}
+
       {editing && (
         <EditRegistrationForm
           competition={competition}
@@ -127,9 +141,20 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
       <Card
         title={`Inscriptos (${registrations?.length ?? 0}) · Pagaron ${paidCount}`}
         actions={
-          <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!registrations?.length}>
-            Exportar CSV
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditing(null);
+                setAdding(true);
+              }}
+            >
+              + Agregar nadador
+            </Button>
+            <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!registrations?.length}>
+              Exportar CSV
+            </Button>
+          </div>
         }
       >
         <div className="mb-4 grid gap-3 md:grid-cols-5">
@@ -277,6 +302,213 @@ export function RegistrationsTab({ competition, onChanged }: { competition: Comp
         )}
       </Card>
     </div>
+  );
+}
+
+interface GlobalSwimmer {
+  dni: string;
+  firstName: string;
+  lastName: string;
+  gender: 'M' | 'F';
+  birthDate: string;
+  whatsapp: string;
+  trainingSchedule: string;
+  time50mFreeMs: number | null;
+}
+
+function AddRegistrationForm({
+  competition,
+  existingDnis,
+  onCancel,
+  onSaved,
+}: {
+  competition: Competition;
+  existingDnis: Set<string>;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const [swimmers, setSwimmers] = useState<GlobalSwimmer[]>([]);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [form, setForm] = useState({
+    dni: '',
+    firstName: '',
+    lastName: '',
+    gender: 'F' as 'M' | 'F',
+    birthDate: '',
+    whatsapp: '',
+    trainingSchedule: '',
+    time50mFreeTime: '',
+    selectedEventIds: [] as string[],
+    paid: false,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api
+      .get<{ swimmers: GlobalSwimmer[] }>('/api/swimmers')
+      .then((d) => setSwimmers(d.swimmers))
+      .catch(() => {});
+  }, []);
+
+  const suggestions = useMemo(() => {
+    const available = swimmers.filter((s) => !existingDnis.has(s.dni));
+    const term = pickerSearch.trim().toLowerCase();
+    if (!term) return available.slice(0, 8);
+    return available
+      .filter((s) => `${s.lastName} ${s.firstName} ${s.dni}`.toLowerCase().includes(term))
+      .slice(0, 8);
+  }, [swimmers, existingDnis, pickerSearch]);
+
+  function pickSwimmer(s: GlobalSwimmer) {
+    const time = formatSwimTime(s.time50mFreeMs);
+    setForm((prev) => ({
+      ...prev,
+      dni: s.dni,
+      firstName: s.firstName,
+      lastName: s.lastName,
+      gender: s.gender,
+      birthDate: s.birthDate,
+      whatsapp: s.whatsapp ?? '',
+      trainingSchedule: s.trainingSchedule ?? '',
+      time50mFreeTime: time === '—' ? '' : time,
+    }));
+    setPickerSearch('');
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (form.time50mFreeTime && parseSwimTime(form.time50mFreeTime) === null) {
+      setError('Tiempo inválido (ej. 28.45 o 1:05.20)');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post(`/api/competitions/${competition.id}/registrations`, form);
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const previewAge = form.birthDate ? computeAge(form.birthDate, competition.date, competition.ageCalculationMode) : null;
+
+  return (
+    <Card title="Agregar nadador a la competencia">
+      <form onSubmit={submit} className="space-y-4">
+        {error && <Alert>{error}</Alert>}
+
+        {swimmers.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <label className="block text-xs font-medium text-slate-600">
+              Elegir del padrón de nadadores (opcional, o completá los datos abajo)
+            </label>
+            <Input
+              className="mt-1.5 bg-white"
+              placeholder="Buscar por apellido, nombre o DNI…"
+              value={pickerSearch}
+              onChange={(e) => setPickerSearch(e.target.value)}
+            />
+            {suggestions.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {suggestions.map((s) => (
+                  <button
+                    key={s.dni}
+                    type="button"
+                    onClick={() => pickSwimmer(s)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-brand-400 hover:bg-brand-50"
+                  >
+                    {s.lastName}, {s.firstName} <span className="font-mono text-slate-400">({s.dni})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="grid gap-4 md:grid-cols-4">
+          <Field label="DNI">
+            <Input
+              inputMode="numeric"
+              value={form.dni}
+              onChange={(e) => setForm({ ...form, dni: e.target.value.replace(/\D/g, '') })}
+              placeholder="Sin puntos"
+              required
+            />
+          </Field>
+          <Field label="Nombre">
+            <Input value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required />
+          </Field>
+          <Field label="Apellido">
+            <Input value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required />
+          </Field>
+          <Field label="Sexo">
+            <Select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value as 'M' | 'F' })}>
+              <option value="F">Femenino</option>
+              <option value="M">Masculino</option>
+            </Select>
+          </Field>
+          <Field label="Fecha de nacimiento" hint={previewAge !== null ? `Edad: ${previewAge} años` : undefined}>
+            <Input type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} required />
+          </Field>
+          <Field label="WhatsApp">
+            <Input type="tel" value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="11 5555-1234" />
+          </Field>
+          <Field label="Horario de entrenamiento">
+            <Input value={form.trainingSchedule} onChange={(e) => setForm({ ...form, trainingSchedule: e.target.value })} />
+          </Field>
+          <Field label="Tiempo 50m libre" hint="Ej. 28.45 o 1:05.20">
+            <Input value={form.time50mFreeTime} onChange={(e) => setForm({ ...form, time50mFreeTime: e.target.value })} />
+          </Field>
+          <div className="flex items-end md:col-span-4">
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={form.paid}
+                onChange={(e) => setForm({ ...form, paid: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Pagó la inscripción
+            </label>
+          </div>
+          {competition.type === 'INDIVIDUAL_Y_POSTAS' && (
+            <div className="md:col-span-4">
+              <span className="text-sm font-medium text-slate-700">Pruebas</span>
+              <div className="mt-1 flex flex-wrap gap-3">
+                {competition.events.map((ev) => (
+                  <label key={ev.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={form.selectedEventIds.includes(ev.id)}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          selectedEventIds: e.target.checked
+                            ? [...form.selectedEventIds, ev.id]
+                            : form.selectedEventIds.filter((id) => id !== ev.id),
+                        })
+                      }
+                    />
+                    {ev.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" type="button" onClick={onCancel}>
+            Cancelar
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? 'Agregando…' : 'Agregar a la competencia'}
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }
 

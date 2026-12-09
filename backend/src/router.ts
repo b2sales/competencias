@@ -59,6 +59,7 @@ const routes: Route[] = [
   compile('PUT', '/api/competitions/:id/timekeepers', 'organizer', competitions.setTimekeepers),
 
   compile('GET', '/api/competitions/:id/registrations', 'organizer', competitions.listRegistrations),
+  compile('POST', '/api/competitions/:id/registrations', 'organizer', competitions.createRegistration),
   compile('PUT', '/api/competitions/:id/registrations/:dni', 'organizer', competitions.updateRegistration),
   compile('DELETE', '/api/competitions/:id/registrations/:dni', 'organizer', competitions.deleteRegistration),
 
