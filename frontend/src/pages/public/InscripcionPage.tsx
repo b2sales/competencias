@@ -21,6 +21,14 @@ interface FormState {
   selectedEventIds: string[];
 }
 
+interface PublicTeamSummary {
+  id: string;
+  name: string;
+  eventId: string;
+  eventName: string;
+  members: Array<{ dni: string; firstName: string; lastName: string }>;
+}
+
 const EMPTY_FORM: FormState = {
   dni: '',
   firstName: '',
@@ -39,7 +47,7 @@ export function InscripcionPage() {
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [step, setStep] = useState<'dni' | 'form' | 'done'>('dni');
+  const [step, setStep] = useState<'dni' | 'form' | 'done' | 'already_registered' | 'cancelled'>('dni');
   const [dniInput, setDniInput] = useState(rememberedDni());
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
@@ -47,6 +55,11 @@ export function InscripcionPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmation, setConfirmation] = useState<Registration | null>(null);
+  const [existingReg, setExistingReg] = useState<Registration | null>(null);
+  const [existingTeams, setExistingTeams] = useState<PublicTeamSummary[]>([]);
+  const [canCancel, setCanCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -74,7 +87,27 @@ export function InscripcionPage() {
     }
     setLooking(true);
     setLookupMessage(null);
+    setCancelError(null);
     try {
+      const check = await api.get<
+        | { registered: false }
+        | { registered: true; registration: Registration; teams: PublicTeamSummary[]; canCancel: boolean }
+      >(`/api/public/competitions/${id}/registrations/${dni}`);
+
+      if (check.registered) {
+        rememberDni(dni);
+        setExistingReg(check.registration);
+        setExistingTeams(check.teams);
+        setCanCancel(check.canCancel);
+        setStep('already_registered');
+        return;
+      }
+
+      if (!registrationOpen) {
+        setLookupMessage('Ese DNI no está inscripto en esta competencia y las inscripciones ya están cerradas.');
+        return;
+      }
+
       const data = await api.get<{ profile: (Omit<FormState, 'time50mFreeTime'> & { time50mFreeMs: number | null }) | null }>(
         `/api/public/swimmers/${dni}`,
       );
@@ -96,18 +129,37 @@ export function InscripcionPage() {
         setForm({ ...EMPTY_FORM, dni });
         setLookupMessage('Es tu primera vez. Completá tus datos.');
       }
+      setStep('form');
     } catch (err) {
       if (err instanceof HttpError && err.status === 404) {
         setForm({ ...EMPTY_FORM, dni });
         setLookupMessage('Es tu primera vez. Completá tus datos.');
+        setStep('form');
       } else {
         setLookupMessage(errorMessage(err));
-        return;
       }
     } finally {
       setLooking(false);
     }
-    setStep('form');
+  }
+
+  async function cancelRegistration() {
+    if (!existingReg) return;
+    const teamWarning =
+      existingTeams.length > 0
+        ? ` Estás asignado a ${existingTeams.map((t) => t.name).join(', ')} y el equipo quedará con un integrante menos.`
+        : '';
+    if (!window.confirm(`¿Seguro que querés darte de baja de esta competencia?${teamWarning}`)) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      await api.del(`/api/public/competitions/${id}/registrations/${existingReg.dni}`);
+      setStep('cancelled');
+    } catch (err) {
+      setCancelError(errorMessage(err));
+    } finally {
+      setCancelling(false);
+    }
   }
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
@@ -181,10 +233,17 @@ export function InscripcionPage() {
         {!registrationOpen && <Alert>Las inscripciones para esta competencia están cerradas.</Alert>}
       </Card>
 
-      {registrationOpen && step === 'dni' && (
-        <Card title="Inscribirme" className="mt-4">
+      {step === 'dni' && (
+        <Card title={registrationOpen ? 'Inscribirme o consultar mi inscripción' : 'Consultar mi inscripción'} className="mt-4">
           <form onSubmit={lookupDni} className="space-y-4">
-            <Field label="Tu DNI" hint="Si ya te anotaste en otra competencia, tus datos se completan solos.">
+            <Field
+              label="Tu DNI"
+              hint={
+                registrationOpen
+                  ? 'Si ya estás inscripto vas a ver tu estado y equipo. Si es tu primera vez, tus datos se completan solos.'
+                  : 'Ingresá tu DNI para ver tu inscripción y equipo asignado.'
+              }
+            >
               <Input
                 inputMode="numeric"
                 autoComplete="off"
@@ -199,6 +258,72 @@ export function InscripcionPage() {
               {looking ? 'Buscando…' : 'Continuar'}
             </Button>
           </form>
+        </Card>
+      )}
+
+      {step === 'already_registered' && existingReg && (
+        <Card title="Ya estás inscripto en esta competencia" className="mt-4">
+          <div className="space-y-4 text-sm text-slate-700">
+            {cancelError && <Alert>{cancelError}</Alert>}
+            <div className="rounded-xl bg-emerald-50 p-3.5 text-emerald-900 ring-1 ring-emerald-200">
+              <p className="font-semibold">
+                {existingReg.firstName} {existingReg.lastName} · DNI {existingReg.dni}
+              </p>
+              <p className="mt-0.5 text-xs text-emerald-800">
+                Edad: {existingReg.computedAge} años · Categoría: {existingReg.individualCategoryName ?? 'a confirmar'} · Pago:{' '}
+                <strong>{existingReg.paid ? 'Pagado' : 'Pendiente'}</strong>
+              </p>
+            </div>
+
+            {existingTeams.length > 0 ? (
+              <div className="space-y-2">
+                <p className="font-semibold text-slate-900">
+                  {existingTeams.length === 1 ? 'Tu equipo asignado' : 'Tus equipos asignados'}
+                </p>
+                {existingTeams.map((team) => (
+                  <div key={team.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <p className="font-semibold text-navy">{team.name}</p>
+                    <p className="text-xs text-slate-500">{team.eventName}</p>
+                    <p className="mt-1.5 text-xs text-slate-700">
+                      Integrantes:{' '}
+                      {team.members.map((m) => `${m.firstName} ${m.lastName}`).join(' · ')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-600">
+                Todavía no tenés equipo asignado. El organizador te avisará cuando arme los equipos.
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2 pt-1">
+              {canCancel && (
+                <Button
+                  variant="secondary"
+                  className="w-full border-rose-200 text-rose-700 hover:bg-rose-50"
+                  disabled={cancelling}
+                  onClick={cancelRegistration}
+                >
+                  {cancelling ? 'Procesando baja…' : 'Darme de baja de esta competencia'}
+                </Button>
+              )}
+              <Button variant="ghost" className="w-full" onClick={() => setStep('dni')}>
+                Consultar otro DNI
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {step === 'cancelled' && (
+        <Card title="Baja confirmada" className="mt-4">
+          <div className="space-y-3 text-sm text-slate-700">
+            <p>Tu inscripción en esta competencia fue cancelada correctamente.</p>
+            <Button variant="secondary" className="w-full" onClick={() => setStep('dni')}>
+              Volver al inicio
+            </Button>
+          </div>
         </Card>
       )}
 

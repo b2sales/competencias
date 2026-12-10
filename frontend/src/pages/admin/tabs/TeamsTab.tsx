@@ -482,9 +482,20 @@ export function TeamsTab({ competition, onChanged }: { competition: Competition;
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {eventTeams.map((team) => (
-                <tr key={team.id} className="align-top hover:bg-slate-50">
-                  <Td className="font-semibold">{team.name}</Td>
+              {eventTeams.map((team) => {
+                const isIncomplete = team.members.length < option.size;
+                return (
+                <tr key={team.id} className={`align-top hover:bg-slate-50 ${isIncomplete ? 'bg-amber-50/60' : ''}`}>
+                  <Td className="font-semibold">
+                    <div>{team.name}</div>
+                    {isIncomplete && (
+                      <div className="mt-1">
+                        <Badge tone="rose">
+                          Incompleto ({team.members.length}/{option.size})
+                        </Badge>
+                      </div>
+                    )}
+                  </Td>
                   <Td className="whitespace-normal">
                     <ol className="list-decimal pl-4 text-xs text-slate-700">
                       {[...team.members]
@@ -509,7 +520,8 @@ export function TeamsTab({ competition, onChanged }: { competition: Competition;
                     </Button>
                   </Td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </Table>
         )}

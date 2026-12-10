@@ -7,8 +7,16 @@ import {
   type Registration,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
-import { assertSelectedEvents, deriveRegistration, loadCompetition, publicCompetition } from '../domain.js';
-import { getItem, isConditionalCheckFailed, putItem } from '../db.js';
+import {
+  assertSelectedEvents,
+  deriveRegistration,
+  deriveTeam,
+  loadCompetition,
+  loadTeams,
+  publicCompetition,
+  stripKeys,
+} from '../domain.js';
+import { deleteItem, getItem, isConditionalCheckFailed, putItem } from '../db.js';
 import { keys, gsi } from '../keys.js';
 import { conflict, notFound, ok } from '../http.js';
 
@@ -112,4 +120,84 @@ export async function registerSwimmer({ params, body }: Ctx) {
   });
 
   return ok({ registration }, 201);
+}
+
+/**
+ * Consulta si un DNI ya está inscripto en esta competencia y a qué equipo(s) pertenece.
+ */
+export async function getPublicRegistration({ params }: Ctx) {
+  const competition = await loadCompetition(params.id);
+  const dni = dniSchema.parse(params.dni);
+  const k = keys.registration(competition.id, dni);
+  const item = await getItem(k.PK, k.SK);
+  if (!item) return ok({ registered: false });
+
+  const registration = stripKeys<Registration>(item);
+  const allTeams = await loadTeams(competition.id);
+  const teams = allTeams
+    .filter((t) => t.members.some((m) => m.dni === dni))
+    .map((t) => {
+      const eventName =
+        competition.type === 'POSTA_AMERICANA'
+          ? 'Posta americana'
+          : competition.events.find((e) => e.id === t.eventId)?.name ?? 'Posta';
+      return {
+        id: t.id,
+        name: t.name,
+        eventId: t.eventId,
+        eventName,
+        members: t.members.map((m) => ({
+          dni: m.dni,
+          firstName: m.firstName,
+          lastName: m.lastName,
+        })),
+      };
+    });
+
+  return ok({
+    registered: true,
+    registration,
+    teams,
+    canCancel: competition.status !== 'FINISHED',
+  });
+}
+
+/**
+ * Baja voluntaria del participante desde la página pública.
+ * Si estaba asignado a algún equipo, lo quita y recalcula el equipo (que queda incompleto).
+ */
+export async function cancelPublicRegistration({ params }: Ctx) {
+  const competition = await loadCompetition(params.id);
+  if (competition.status === 'FINISHED') {
+    throw conflict('La competencia ya finalizó y no se puede cancelar la inscripción.');
+  }
+
+  const dni = dniSchema.parse(params.dni);
+  const k = keys.registration(competition.id, dni);
+  const item = await getItem(k.PK, k.SK);
+  if (!item) throw notFound('No encontramos tu inscripción en esta competencia.');
+
+  await deleteItem(k.PK, k.SK);
+
+  const teams = await loadTeams(competition.id);
+  const affectedTeams = teams.filter((t) => t.members.some((m) => m.dni === dni));
+  const now = new Date().toISOString();
+
+  for (const team of affectedTeams) {
+    const remaining = team.members
+      .filter((m) => m.dni !== dni)
+      .sort((a, b) => a.order - b.order)
+      .map((m, idx) => ({ ...m, order: idx + 1 }));
+    const derived = deriveTeam(competition, remaining);
+    await putItem({
+      ...keys.team(competition.id, team.id),
+      entityType: 'TEAM',
+      ...team,
+      members: remaining,
+      ...derived,
+      updatedAt: now,
+    });
+  }
+
+  return ok({ cancelled: true, affectedTeamIds: affectedTeams.map((t) => t.id) });
 }

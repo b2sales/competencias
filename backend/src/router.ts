@@ -39,6 +39,8 @@ function compile(method: Route['method'], path: string, auth: Auth, handler: Han
 const routes: Route[] = [
   // Públicas
   compile('GET', '/api/public/competitions/:id', 'public', publicHandlers.getPublicCompetition),
+  compile('GET', '/api/public/competitions/:id/registrations/:dni', 'public', publicHandlers.getPublicRegistration),
+  compile('DELETE', '/api/public/competitions/:id/registrations/:dni', 'public', publicHandlers.cancelPublicRegistration),
   compile('GET', '/api/public/swimmers/:dni', 'public', publicHandlers.getSwimmerProfile),
   compile('POST', '/api/public/competitions/:id/registrations', 'public', publicHandlers.registerSwimmer),
   compile('POST', '/api/teacher-auth/request-code', 'public', teacherAuth.requestCode),

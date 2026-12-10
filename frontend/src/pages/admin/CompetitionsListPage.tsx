@@ -6,7 +6,7 @@ import { Alert, Badge, Button, Card, PageTitle, Select, Spinner, Table, Td, Th }
 import { formatDate, statusLabel, typeLabel } from '../../format';
 
 interface CompetitionWithCounts extends Competition {
-  counts?: { registrations: number; teams: number; unassigned: number };
+  counts?: { registrations: number; teams: number; unassigned: number; incompleteTeams?: number };
 }
 
 export function CompetitionsListPage() {
@@ -122,6 +122,12 @@ export function CompetitionsListPage() {
                       <Badge tone={competition.counts.unassigned > 0 ? 'amber' : 'green'}>
                         {competition.counts.unassigned} sin equipo
                       </Badge>
+                      {(competition.counts.incompleteTeams ?? 0) > 0 && (
+                        <Badge tone="rose">
+                          {competition.counts.incompleteTeams}{' '}
+                          {competition.counts.incompleteTeams === 1 ? 'equipo incompleto' : 'equipos incompletos'}
+                        </Badge>
+                      )}
                     </div>
                   )}
                   {competition.status === 'OPEN' && competition.registrationDeadline < todayART() && (
@@ -187,6 +193,12 @@ export function CompetitionsListPage() {
                           </Badge>
                           {competition.status === 'OPEN' && competition.registrationDeadline < todayART() && (
                             <Badge tone="rose">Plazo vencido</Badge>
+                          )}
+                          {(competition.counts?.incompleteTeams ?? 0) > 0 && (
+                            <Badge tone="rose">
+                              {competition.counts?.incompleteTeams}{' '}
+                              {competition.counts?.incompleteTeams === 1 ? 'equipo incompleto' : 'equipos incompletos'}
+                            </Badge>
                           )}
                         </div>
                       </Td>

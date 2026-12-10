@@ -27,14 +27,20 @@ export function CompetitionDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = (searchParams.get('tab') as TabKey) || 'afiche';
   const [competition, setCompetition] = useState<Competition | null>(null);
-  const [counts, setCounts] = useState<{ registrations: number; teams: number; unassigned: number } | null>(null);
+  const [counts, setCounts] = useState<{
+    registrations: number;
+    teams: number;
+    unassigned: number;
+    incompleteTeams?: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const data = await api.get<{ competition: Competition; counts: { registrations: number; teams: number; unassigned: number } }>(
-        `/api/competitions/${id}`,
-      );
+      const data = await api.get<{
+        competition: Competition;
+        counts: { registrations: number; teams: number; unassigned: number; incompleteTeams?: number };
+      }>(`/api/competitions/${id}`);
       setCompetition(data.competition);
       setCounts(data.counts);
     } catch (err) {
@@ -108,6 +114,28 @@ export function CompetitionDetailPage() {
           </div>
         }
       />
+
+      {(counts?.incompleteTeams ?? 0) > 0 && (
+        <div className="mb-4">
+          <Alert tone="amber">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Hay{' '}
+                <strong>
+                  {counts?.incompleteTeams}{' '}
+                  {counts?.incompleteTeams === 1 ? 'equipo incompleto' : 'equipos incompletos'}
+                </strong>{' '}
+                (un participante se dio de baja). Revisalos para completar los lugares.
+              </span>
+              {tab !== 'equipos' && (
+                <Button size="sm" variant="secondary" onClick={() => setSearchParams({ tab: 'equipos' })}>
+                  Ver equipos
+                </Button>
+              )}
+            </div>
+          </Alert>
+        </div>
+      )}
 
       <nav className="no-print -mx-3 mb-5 flex flex-nowrap gap-1 overflow-x-auto border-b border-slate-200 px-3 sm:mx-0 sm:mb-6 sm:px-0">
         {TABS.map((item) => (
