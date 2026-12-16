@@ -13,16 +13,18 @@ export const keys = {
     PK: `COMP#${compId}`,
     SK: `RES#TEAM#${eventId}#${teamId}`,
   }),
+  /** Reserva del equipo por un cronometrista (dentro de la partición de la competencia). */
+  teamLock: (compId: string, teamId: string) => ({ PK: `COMP#${compId}`, SK: `LOCK#TEAM#${teamId}` }),
   swimmerProfile: (dni: string) => ({ PK: `SWIMMER#${dni}`, SK: 'PROFILE' }),
-  teacher: (id: string) => ({ PK: `TEACHER#${id}`, SK: 'PROFILE' }),
-  teacherEmailLookup: (email: string) => ({ PK: `TEACHER_EMAIL#${email}`, SK: 'LOOKUP' }),
-  teacherLoginCode: (id: string) => ({ PK: `TEACHER#${id}`, SK: 'LOGINCODE' }),
+  /** Búsqueda código de ingreso -> competencia. */
+  timekeeperCodeLookup: (code: string) => ({ PK: `TKCODE#${code}`, SK: 'LOOKUP' }),
+  /** Intentos fallidos de ingreso por IP (limita la fuerza bruta). */
+  loginAttempts: (ip: string) => ({ PK: `TKLOGIN#${ip}`, SK: 'ATTEMPTS' }),
 };
 
 /** Particiones del índice GSI1. */
 export const gsi = {
   competitions: 'COMPETITIONS',
-  teachers: 'TEACHERS',
   swimmers: 'SWIMMERS',
   teamResults: 'TEAM_RESULTS',
   swimmerPartition: (dni: string) => `SWIMMER#${dni}`,
@@ -35,6 +37,7 @@ export const prefixes = {
   result: 'RES#',
   individualResult: 'RES#IND#',
   teamResult: 'RES#TEAM#',
+  lock: 'LOCK#TEAM#',
   gsiRegistration: 'REG#',
   gsiResult: 'RES#',
 };

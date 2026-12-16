@@ -1,3 +1,5 @@
+import type { TimekeeperSession } from '../auth.js';
+
 export interface Claims {
   sub?: string;
   email?: string;
@@ -9,8 +11,10 @@ export interface Ctx {
   params: Record<string, string>;
   body: unknown;
   query: Record<string, string | undefined>;
+  /** IP de origen del pedido (para limitar intentos de ingreso). */
+  sourceIp?: string;
   /** Claims del JWT de Cognito (solo rutas de organizador). */
   claims?: Claims;
-  /** Id del profesor autenticado (solo rutas de cronometraje de profesor). */
-  teacherId?: string;
+  /** Sesión del cronometrista (solo rutas de cronometraje con código). */
+  timekeeper?: TimekeeperSession;
 }

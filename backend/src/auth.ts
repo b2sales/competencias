@@ -1,19 +1,16 @@
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { SignJWT, jwtVerify } from 'jose';
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { endOfDayAfterCompetition } from '@competencias/shared';
 import { unauthorized } from './http.js';
 
 /**
- * Autenticación de profesores (cronometristas) sin contraseña.
- * - Código de 6 dígitos por mail, guardado como HMAC (nunca en texto plano).
+ * Autenticación de cronometristas sin cuenta: ingresan con el código de la competencia y su nombre.
  * - Sesión JWT firmada con la clave guardada en Secrets Manager.
+ * - Cada ingreso genera un `sessionId` nuevo: identifica a la persona en el celular que usa.
  * Los organizadores usan Cognito; su JWT llega validado por API Gateway.
  */
 
 const ISSUER = 'competencias-natacion';
-const CODE_TTL_SECONDS = 15 * 60;
-export const MAX_CODE_ATTEMPTS = 5;
 
 let cachedSecret: string | null = null;
 
@@ -28,84 +25,75 @@ export async function getSessionSecret(): Promise<string> {
   return cachedSecret;
 }
 
-/* ------------------------------ Códigos -------------------------------- */
-
-export function generateLoginCode(): string {
-  return randomInt(0, 1_000_000).toString().padStart(6, '0');
-}
-
-export function hashLoginCode(secret: string, teacherId: string, code: string): string {
-  return createHmac('sha256', secret).update(`${teacherId}:${code}`).digest('hex');
-}
-
-export function codesMatch(expectedHash: string, actualHash: string): boolean {
-  const a = Buffer.from(expectedHash, 'hex');
-  const b = Buffer.from(actualHash, 'hex');
-  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
-}
-
-export function loginCodeExpiry(nowMs: number = Date.now()): { expiresAt: number; ttl: number } {
-  const expiresAt = nowMs + CODE_TTL_SECONDS * 1000;
-  return { expiresAt, ttl: Math.floor(expiresAt / 1000) };
-}
-
 /* ------------------------------ Sesiones ------------------------------- */
 
-/**
- * Calcula el vencimiento de la sesión: fin del día siguiente a la competencia asignada
- * más lejana que aún no venció. Si no hay competencias vigentes, 1 hora.
- */
-export function sessionExpiry(competitionDates: string[], nowMs: number = Date.now()): number {
-  const upcomingEnds = competitionDates
-    .map((date) => endOfDayAfterCompetition(date))
-    .filter((end) => end >= nowMs);
-  return upcomingEnds.length > 0 ? Math.max(...upcomingEnds) : nowMs + 60 * 60 * 1000;
+/** Quién es el cronometrista y a qué competencia entró. */
+export interface TimekeeperSession {
+  sessionId: string;
+  competitionId: string;
+  firstName: string;
+  lastName: string;
 }
 
-export async function signTeacherSession(
+/** La sesión vence al fin del día siguiente a la competencia. */
+export function sessionExpiry(competitionDate: string): number {
+  return endOfDayAfterCompetition(competitionDate);
+}
+
+export async function signTimekeeperSession(
   secret: string,
-  teacherId: string,
-  competitionDates: string[],
+  session: TimekeeperSession,
+  competitionDate: string,
   nowMs: number = Date.now(),
 ): Promise<{ token: string; expiresAt: number }> {
-  const expiresAt = sessionExpiry(competitionDates, nowMs);
-  const token = await new SignJWT({ typ: 'timekeeper' })
+  const expiresAt = sessionExpiry(competitionDate);
+  const token = await new SignJWT({
+    typ: 'timekeeper',
+    cid: session.competitionId,
+    fn: session.firstName,
+    ln: session.lastName,
+  })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(ISSUER)
-    .setSubject(teacherId)
+    .setSubject(session.sessionId)
     .setIssuedAt(Math.floor(nowMs / 1000))
     .setExpirationTime(Math.floor(expiresAt / 1000))
     .sign(new TextEncoder().encode(secret));
   return { token, expiresAt };
 }
 
-/** Devuelve el teacherId si el token es válido para esta clave; si no, lanza 401. */
-export async function verifyTeacherSession(secret: string, authorization: string | undefined): Promise<string> {
+/** Devuelve la sesión si el token es válido para esta clave; si no, lanza 401. */
+export async function verifyTimekeeperSession(
+  secret: string,
+  authorization: string | undefined,
+): Promise<TimekeeperSession> {
   const match = (authorization ?? '').match(/^Bearer\s+(.+)$/i);
   if (!match) throw unauthorized('Falta el token de sesión');
   try {
     const { payload } = await jwtVerify(match[1], new TextEncoder().encode(secret), {
       issuer: ISSUER,
     });
-    if (payload.typ !== 'timekeeper' || typeof payload.sub !== 'string') {
+    if (
+      payload.typ !== 'timekeeper' ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.cid !== 'string' ||
+      typeof payload.fn !== 'string' ||
+      typeof payload.ln !== 'string'
+    ) {
       throw new Error('Token de otro tipo');
     }
-    return payload.sub;
+    return { sessionId: payload.sub, competitionId: payload.cid, firstName: payload.fn, lastName: payload.ln };
   } catch {
-    throw unauthorized('La sesión venció o no es válida. Volvé a ingresar con tu mail.');
+    throw unauthorized('La sesión venció o no es válida. Volvé a ingresar con el código de la competencia.');
   }
 }
 
 /* --------------------- Wrappers con secreto de AWS ---------------------- */
 
-export async function hashLoginCodeWithSecret(teacherId: string, code: string): Promise<string> {
-  return hashLoginCode(await getSessionSecret(), teacherId, code);
+export async function issueTimekeeperSession(session: TimekeeperSession, competitionDate: string) {
+  return signTimekeeperSession(await getSessionSecret(), session, competitionDate);
 }
 
-export async function issueTeacherSession(teacherId: string, competitionDates: string[]) {
-  return signTeacherSession(await getSessionSecret(), teacherId, competitionDates);
-}
-
-export async function verifyTeacherToken(authorization: string | undefined): Promise<string> {
-  return verifyTeacherSession(await getSessionSecret(), authorization);
+export async function verifyTimekeeperToken(authorization: string | undefined): Promise<TimekeeperSession> {
+  return verifyTimekeeperSession(await getSessionSecret(), authorization);
 }

@@ -7,15 +7,29 @@ import {
   roundForLeg,
   swimmerForLeg,
   totalDistance,
-  type Competition,
   type LegDistance,
+  type LiveTeamState,
+  type PublicCompetition,
   type ResultStatus,
-  type Team,
-  type TeamResult,
 } from '@competencias/shared';
-import { api, errorMessage } from '../../api';
+import { HttpError, api, errorMessage } from '../../api';
 import { Alert, Button, Card, Field, Input, Select, Spinner } from '../../components/ui';
 import { formatMeters } from '../../format';
+import {
+  personName,
+  type ClaimResponse,
+  type LivePayload,
+  type TeamLockInfo,
+  type ViewPayload,
+  type ViewTeam,
+} from './types';
+
+/** Cada cuánto el celular que cronometra avisa que sigue activo (la reserva dura 60 s). */
+const HEARTBEAT_MS = 10_000;
+/** Cada cuánto se actualiza la vista de solo lectura. */
+const LIVE_POLL_MS = 2_000;
+/** Cada cuánto se refrescan los equipos ocupados en el selector. */
+const LOCKS_POLL_MS = 10_000;
 
 /* ----------------------------- Tipos locales ----------------------------- */
 
@@ -45,24 +59,35 @@ interface LocalState {
   pendingSync: boolean;
 }
 
-interface ViewTeam extends Team {
-  result: TeamResult | null;
-}
-
-interface ViewPayload {
-  competition: Omit<Competition, 'timekeeperIds'>;
-  teams: ViewTeam[];
-}
-
 interface Paths {
   view: string;
+  locks: string;
   order: (teamId: string) => string;
   legs: (teamId: string) => string;
+  /** Solo cronometristas con código: reserva del equipo y vista en vivo. */
+  claim?: (teamId: string) => string;
+  heartbeat?: (teamId: string) => string;
+  release?: (teamId: string) => string;
+  live?: (teamId: string) => string;
 }
 
 interface Props {
-  /** "organizer": sesión de Cognito. "teacher": sesión del profesor cronometrista. */
+  /** "organizer": sesión de Cognito. "teacher": cronometrista que ingresó con el código de la competencia. */
   mode: 'organizer' | 'teacher';
+}
+
+/** Estado del equipo publicado por quien lo cronometra, ya convertido al reloj de este celular. */
+interface RemoteState {
+  payload: LivePayload;
+  /** Hora de este celular en la que llegó la respuesta. */
+  receivedAt: number;
+}
+
+/** Datos que hereda quien toma el control de un equipo que ya estaba corriendo. */
+interface AdoptState {
+  live: LiveTeamState;
+  liveAgeMs: number;
+  receivedAt: number;
 }
 
 const EMPTY_LOCAL: LocalState = {
@@ -84,6 +109,14 @@ function loadLocal(competitionId: string, teamId: string): LocalState | null {
     return raw ? { ...EMPTY_LOCAL, ...(JSON.parse(raw) as Partial<LocalState>) } : null;
   } catch {
     return null;
+  }
+}
+
+function clearLocal(competitionId: string, teamId: string) {
+  try {
+    localStorage.removeItem(storageKey(competitionId, teamId));
+  } catch {
+    // Storage bloqueado: no hay nada que limpiar.
   }
 }
 
@@ -117,13 +150,19 @@ export function StopwatchPage({ mode }: Props) {
       const base = `/api/timekeeper/competitions/${id}`;
       return {
         view: base,
+        locks: `${base}/locks`,
         order: (teamId: string) => `${base}/teams/${teamId}/order`,
         legs: (teamId: string) => `${base}/teams/${teamId}/legs`,
+        claim: (teamId: string) => `${base}/teams/${teamId}/claim`,
+        heartbeat: (teamId: string) => `${base}/teams/${teamId}/heartbeat`,
+        release: (teamId: string) => `${base}/teams/${teamId}/release`,
+        live: (teamId: string) => `${base}/teams/${teamId}/live`,
       };
     }
     const base = `/api/competitions/${id}`;
     return {
       view: `${base}/timekeeper-view`,
+      locks: `${base}/locks`,
       order: (teamId: string) => `${base}/teams/${teamId}/order`,
       legs: (teamId: string) => `${base}/teams/${teamId}/legs`,
     };
@@ -163,6 +202,21 @@ export function StopwatchPage({ mode }: Props) {
     }
   }, [view, teamId]);
 
+  // Equipos que ya tienen cronometrista: se refresca solo para que el selector muestre quién está ocupado.
+  const [locks, setLocks] = useState<TeamLockInfo[]>([]);
+  useEffect(() => {
+    if (view) setLocks(view.locks ?? []);
+  }, [view]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      api
+        .get<{ locks: TeamLockInfo[] }>(paths.locks)
+        .then((data) => setLocks(data.locks))
+        .catch(() => undefined);
+    }, LOCKS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [paths.locks]);
+
   function chooseTeam(next: string) {
     setTeamId(next);
     setSearchParams({ team: next }, { replace: true });
@@ -181,6 +235,8 @@ export function StopwatchPage({ mode }: Props) {
   if (!view) return <Spinner />;
 
   const team = view.teams.find((t) => t.id === teamId) ?? null;
+  const lockByTeam = new Map(locks.map((l) => [l.teamId, l]));
+  const teamLock = team ? lockByTeam.get(team.id) : undefined;
   const backLink = mode === 'teacher' ? '/profesor' : `/admin/competencias/${id}?tab=resultados`;
 
   return (
@@ -197,16 +253,19 @@ export function StopwatchPage({ mode }: Props) {
       ) : (
         <>
           <Select value={teamId} onChange={(e) => chooseTeam(e.target.value)} className="text-base font-semibold">
-            {view.teams.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name} · {t.members.length} integrantes
-              </option>
-            ))}
+            {view.teams.map((t) => {
+              const lock = lockByTeam.get(t.id);
+              return (
+                <option key={t.id} value={t.id}>
+                  {lock ? '● ' : ''}
+                  {t.name} · {t.members.length} integrantes{lock ? ` · cronometra ${personName(lock)}` : ''}
+                </option>
+              );
+            })}
           </Select>
-          {team && (
-            <TeamStopwatch
+          {team && mode === 'teacher' && (
+            <TeacherTeamGate
               key={team.id}
-              mode={mode}
               competition={view.competition}
               team={team}
               paths={paths}
@@ -214,7 +273,238 @@ export function StopwatchPage({ mode }: Props) {
               onReordered={load}
             />
           )}
+          {team && mode === 'organizer' && (
+            <>
+              {teamLock && (
+                <Alert tone="amber">
+                  Este equipo lo está cronometrando <strong>{personName(teamLock)}</strong>. Como organizador podés corregir
+                  tiempos igual, pero evitá pisar lo que está cargando.
+                </Alert>
+              )}
+              <TeamStopwatch
+                key={team.id}
+                mode={mode}
+                readOnly={false}
+                competition={view.competition}
+                team={team}
+                paths={paths}
+                now={now}
+                onReordered={load}
+              />
+            </>
+          )}
         </>
+      )}
+    </div>
+  );
+}
+
+/* -------------------- Reserva del equipo (un cronometrista) ------------------ */
+
+/**
+ * Pide el equipo al entrar. Si está libre, queda reservado para esta persona y cronometra.
+ * Si ya lo cronometra otra persona, muestra lo mismo en solo lectura (con opción de tomar el control).
+ */
+function TeacherTeamGate({
+  competition,
+  team,
+  paths,
+  now,
+  onReordered,
+}: {
+  competition: PublicCompetition;
+  team: ViewTeam;
+  paths: Paths;
+  now: number;
+  onReordered: () => void;
+}) {
+  const [claim, setClaim] = useState<{ response: ClaimResponse; receivedAt: number } | null>(null);
+  // Datos frescos del servidor al tomar el control; se descartan cuando la página recarga los equipos.
+  const [freshTeam, setFreshTeam] = useState<ViewTeam | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function requestTeam(force: boolean) {
+    setClaimError(null);
+    try {
+      const response = await api.post<ClaimResponse>(paths.claim!(team.id), { force });
+      if (response.mode === 'write' && response.takenOver) {
+        // Toma el control de un equipo en marcha: arranca con las pasadas más recientes del servidor.
+        const fresh = await api.get<LivePayload>(paths.live!(team.id));
+        setFreshTeam({ ...fresh.team, result: fresh.result as ViewTeam['result'] });
+      }
+      setClaim({ response, receivedAt: Date.now() });
+    } catch (err) {
+      setClaimError(errorMessage(err));
+    }
+  }
+
+  useEffect(() => {
+    void requestTeam(false);
+    // Se reserva una vez por equipo (el componente se remonta al cambiar de equipo).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Otra persona tomó el equipo: se vuelve a pedir y queda en solo lectura. */
+  function handleLostLock(message: string) {
+    setNotice(message);
+    setClaim(null);
+    void requestTeam(false);
+  }
+
+  function takeControl(holder: string) {
+    const confirmed = window.confirm(
+      `${holder} está cronometrando este equipo. Si tomás el control, esa persona queda en solo lectura. ¿Tomar el control?`,
+    );
+    if (!confirmed) return;
+    setNotice(null);
+    setClaim(null);
+    void requestTeam(true);
+  }
+
+  if (claimError) {
+    return (
+      <div className="space-y-3">
+        <Alert>{claimError}</Alert>
+        <Button variant="secondary" onClick={() => void requestTeam(false)}>
+          Reintentar
+        </Button>
+      </div>
+    );
+  }
+  if (!claim) return <Spinner label="Reservando el equipo…" />;
+
+  if (claim.response.mode === 'write') {
+    return (
+      <>
+        {notice && <Alert tone="amber">{notice}</Alert>}
+        <TeamStopwatch
+          mode="teacher"
+          readOnly={false}
+          competition={competition}
+          team={freshTeam ?? team}
+          paths={paths}
+          now={now}
+          onReordered={() => {
+            setFreshTeam(null);
+            onReordered();
+          }}
+          adopt={
+            claim.response.takenOver
+              ? { live: claim.response.live, liveAgeMs: claim.response.liveAgeMs, receivedAt: claim.receivedAt }
+              : undefined
+          }
+          onLostLock={handleLostLock}
+        />
+      </>
+    );
+  }
+
+  return (
+    <ReadOnlyTeam
+      competition={competition}
+      teamId={team.id}
+      paths={paths}
+      now={now}
+      holder={claim.response.holder}
+      notice={notice}
+      onTakeControl={takeControl}
+      onClaim={() => {
+        setNotice(null);
+        setClaim(null);
+        void requestTeam(false);
+      }}
+    />
+  );
+}
+
+/** Misma pantalla que ve quien cronometra, pero sin botones y alimentada por el servidor. */
+function ReadOnlyTeam({
+  competition,
+  teamId,
+  paths,
+  now,
+  holder,
+  notice,
+  onTakeControl,
+  onClaim,
+}: {
+  competition: PublicCompetition;
+  teamId: string;
+  paths: Paths;
+  now: number;
+  holder: { firstName: string; lastName: string };
+  notice: string | null;
+  onTakeControl: (holderName: string) => void;
+  onClaim: () => void;
+}) {
+  const [remote, setRemote] = useState<RemoteState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function poll() {
+      try {
+        const payload = await api.get<LivePayload>(paths.live!(teamId));
+        if (cancelled) return;
+        setRemote({ payload, receivedAt: Date.now() });
+        setError(null);
+      } catch (err) {
+        if (!cancelled) setError(errorMessage(err));
+      }
+    }
+    void poll();
+    const timer = setInterval(poll, LIVE_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [paths, teamId]);
+
+  const current = remote?.payload.holder ?? null;
+  // Si el titular dejó el equipo (o su celular se quedó sin señal más de 60 s), se puede pasar a cronometrar.
+  const free = remote !== null && current === null;
+  const holderName = personName(current ?? holder);
+
+  return (
+    <div className="space-y-4">
+      {notice && <Alert tone="amber">{notice}</Alert>}
+      {free ? (
+        <Alert tone="green">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>Este equipo quedó libre.</span>
+            <Button size="sm" onClick={onClaim}>
+              Cronometrar yo
+            </Button>
+          </div>
+        </Alert>
+      ) : (
+        <Alert tone="amber">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Este equipo ya está siendo cronometrado por <strong>{holderName}</strong>. Estás viendo sus tiempos en vivo,
+              en solo lectura.
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => onTakeControl(holderName)}>
+              Tomar control
+            </Button>
+          </div>
+        </Alert>
+      )}
+      {error && <Alert>{error}</Alert>}
+      {!remote ? (
+        <Spinner />
+      ) : (
+        <TeamStopwatch
+          mode="teacher"
+          readOnly
+          competition={competition}
+          team={{ ...remote.payload.team, result: null }}
+          paths={paths}
+          now={now}
+          onReordered={() => undefined}
+          remote={remote}
+        />
       )}
     </div>
   );
@@ -222,9 +512,53 @@ export function StopwatchPage({ mode }: Props) {
 
 /* ---------------------------- Cronometraje --------------------------------- */
 
-function initialLocalState(competitionId: string, team: ViewTeam): LocalState {
-  const stored = loadLocal(competitionId, team.id);
+/** Estado local de quien mira en solo lectura, armado con lo que publicó el cronometrista. */
+function localFromRemote(remote: RemoteState): LocalState {
+  const { payload, receivedAt } = remote;
+  const live = payload.live;
+  // Los relojes se publican como tiempos transcurridos: se anclan al reloj de este celular.
+  const anchor = (elapsed: number | null | undefined) =>
+    elapsed === null || elapsed === undefined ? null : receivedAt - elapsed - payload.liveAgeMs;
+  return {
+    ...EMPTY_LOCAL,
+    legs: (payload.result?.legs ?? []).map((l) => ({
+      legNumber: l.legNumber,
+      swimmerDni: l.swimmerDni,
+      distanceMeters: l.distanceMeters,
+      timeMs: l.timeMs,
+    })),
+    extraMeters: payload.result?.extraMeters ?? 0,
+    status: payload.result?.status ?? 'OK',
+    postaStartedAt: anchor(live?.postaElapsedMs),
+    legStartedAt: anchor(live?.legElapsedMs),
+    closed: live?.closed ?? false,
+    finishTimeMs: live?.closed ? payload.result?.timeMs ?? null : null,
+  };
+}
+
+function initialLocalState(competitionId: string, team: ViewTeam, adopt?: AdoptState): LocalState {
   const serverLegs = team.result?.legs ?? [];
+  // Tomó el control de un equipo que ya estaba corriendo: parte de lo del servidor y sigue el mismo reloj.
+  if (adopt) {
+    const anchor = (elapsed: number | null) =>
+      elapsed === null ? null : adopt.receivedAt - elapsed - adopt.liveAgeMs;
+    return {
+      ...EMPTY_LOCAL,
+      legs: serverLegs.map((l) => ({
+        legNumber: l.legNumber,
+        swimmerDni: l.swimmerDni,
+        distanceMeters: l.distanceMeters,
+        timeMs: l.timeMs,
+      })),
+      extraMeters: team.result?.extraMeters ?? 0,
+      status: team.result?.status ?? 'OK',
+      postaStartedAt: anchor(adopt.live.postaElapsedMs),
+      legStartedAt: anchor(adopt.live.legElapsedMs),
+      closed: adopt.live.closed,
+      finishTimeMs: adopt.live.closed ? team.result?.timeMs ?? null : null,
+    };
+  }
+  const stored = loadLocal(competitionId, team.id);
   // Si hay cambios locales sin enviar, o el celular tiene más pasadas que el servidor, gana el celular.
   if (stored && (stored.pendingSync || stored.legs.length >= serverLegs.length)) return stored;
   if (team.result && serverLegs.length > 0) {
@@ -245,18 +579,30 @@ function initialLocalState(competitionId: string, team: ViewTeam): LocalState {
 
 function TeamStopwatch({
   mode,
+  readOnly,
   competition,
   team,
   paths,
   now,
   onReordered,
+  adopt,
+  remote,
+  onLostLock,
 }: {
   mode: 'organizer' | 'teacher';
-  competition: Omit<Competition, 'timekeeperIds'>;
+  /** Solo lectura: muestra lo que publica otro cronometrista, sin botones ni envíos. */
+  readOnly: boolean;
+  competition: PublicCompetition;
   team: ViewTeam;
   paths: Paths;
   now: number;
   onReordered: () => void;
+  /** Reloj heredado de quien cronometraba antes (al tomar el control). */
+  adopt?: AdoptState;
+  /** Estado publicado por el cronometrista titular (solo en modo lectura). */
+  remote?: RemoteState;
+  /** Otra persona tomó el equipo mientras este celular cronometraba. */
+  onLostLock?: (message: string) => void;
 }) {
   const members = useMemo(() => [...team.members].sort((a, b) => a.order - b.order), [team.members]);
   const size = members.length;
@@ -264,7 +610,9 @@ function TeamStopwatch({
   const byDni = useMemo(() => new Map(members.map((m) => [m.dni, m])), [members]);
   const postaDurationMs = competition.postaDurationMinutes * 60_000;
 
-  const [local, setLocal] = useState<LocalState>(() => initialLocalState(competition.id, team));
+  const [local, setLocal] = useState<LocalState>(() =>
+    readOnly && remote ? localFromRemote(remote) : initialLocalState(competition.id, team, adopt),
+  );
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [planillaMode, setPlanillaMode] = useState(false);
@@ -277,8 +625,17 @@ function TeamStopwatch({
   const localRef = useRef(local);
   localRef.current = local;
 
+  // En solo lectura, cada respuesta del servidor reemplaza el estado mostrado.
+  useEffect(() => {
+    if (!readOnly || !remote) return;
+    const next = localFromRemote(remote);
+    setLocal(next);
+    localRef.current = next;
+  }, [readOnly, remote]);
+
   /** Guarda en el celular y, si corresponde, envía al backend. */
   function commit(next: LocalState, sync: boolean) {
+    if (readOnly) return;
     const toStore = sync ? { ...next, pendingSync: true } : next;
     setLocal(toStore);
     localRef.current = toStore;
@@ -305,6 +662,12 @@ function TeamStopwatch({
       }
       setError(null);
     } catch (err) {
+      if (err instanceof HttpError && err.status === 409 && onLostLock) {
+        // Otra persona tomó el equipo: lo que quedaba pendiente acá ya no se envía.
+        clearLocal(competition.id, team.id);
+        onLostLock(errorMessage(err));
+        return;
+      }
       const pending = { ...localRef.current, pendingSync: true };
       setLocal(pending);
       localRef.current = pending;
@@ -317,6 +680,7 @@ function TeamStopwatch({
 
   // Reintenta el envío pendiente cada 10 segundos y al recuperar la conexión.
   useEffect(() => {
+    if (readOnly) return;
     const retry = () => {
       if (localRef.current.pendingSync) void pushToServer(localRef.current);
     };
@@ -331,6 +695,7 @@ function TeamStopwatch({
 
   // Evita cerrar la pestaña con una pasada en curso o tiempos sin enviar.
   useEffect(() => {
+    if (readOnly) return;
     const handler = (e: BeforeUnloadEvent) => {
       if (localRef.current.pendingSync || localRef.current.legStartedAt !== null) {
         e.preventDefault();
@@ -339,7 +704,56 @@ function TeamStopwatch({
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, []);
+  }, [readOnly]);
+
+  /* --------------- Reserva del equipo: latidos y liberación --------------- */
+
+  /** Avisa que sigue cronometrando y publica el reloj para quienes miran en solo lectura. */
+  async function sendHeartbeat() {
+    if (readOnly || !paths.heartbeat) return;
+    const s = localRef.current;
+    const ts = Date.now();
+    const live: LiveTeamState = {
+      postaElapsedMs: s.postaStartedAt ? Math.max(0, Math.min(ts - s.postaStartedAt, postaDurationMs)) : null,
+      legElapsedMs: s.legStartedAt ? Math.max(0, ts - s.legStartedAt) : null,
+      closed: s.closed,
+    };
+    try {
+      await api.post(paths.heartbeat(team.id), live);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 409 && onLostLock) {
+        clearLocal(competition.id, team.id);
+        onLostLock(errorMessage(err));
+      }
+      // Sin señal: se reintenta en el próximo latido. La reserva dura 60 s.
+    }
+  }
+  const heartbeatRef = useRef(sendHeartbeat);
+  heartbeatRef.current = sendHeartbeat;
+
+  useEffect(() => {
+    if (readOnly || !paths.heartbeat) return;
+    const timer = setInterval(() => void heartbeatRef.current(), HEARTBEAT_MS);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly]);
+
+  // Cada cambio del reloj (largada, llegada, pausa, cierre) se publica enseguida.
+  useEffect(() => {
+    void heartbeatRef.current();
+  }, [local.legStartedAt, local.postaStartedAt, local.closed, local.legs.length]);
+
+  // Al salir de la pantalla se libera el equipo para que otra persona pueda cronometrarlo.
+  useEffect(() => {
+    if (readOnly || !paths.release) return;
+    const release = () => void api.postKeepalive(paths.release!(team.id)).catch(() => undefined);
+    window.addEventListener('pagehide', release);
+    return () => {
+      window.removeEventListener('pagehide', release);
+      release();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly]);
 
   /* ----------------------------- Cálculos ----------------------------- */
 
@@ -356,12 +770,12 @@ function TeamStopwatch({
   const meters = totalDistance(local.legs, Number(local.extraMeters) || 0);
   const roundNumber = size > 0 ? roundForLeg(completed + 1, size) : 1;
   const locked = local.closed;
-  const canReorder = completed === 0 && !running && !locked;
+  const canReorder = completed === 0 && !running && !locked && !readOnly;
   const partialOptions = currentMember?.legMeters === 100 ? [0, 25, 50, 75, 100] : [0, 25, 50];
 
   // Al cumplirse el tiempo de la posta, detiene automáticamente el cronómetro y pide los metros finales.
   useEffect(() => {
-    if (!timeUp) return;
+    if (!timeUp || readOnly) return;
     if (localRef.current.legStartedAt !== null) {
       commit({ ...localRef.current, legStartedAt: null }, false);
     }
@@ -436,6 +850,10 @@ function TeamStopwatch({
       await api.put(paths.order(team.id), { dnis });
       onReordered();
     } catch (err) {
+      if (err instanceof HttpError && err.status === 409 && onLostLock) {
+        onLostLock(errorMessage(err));
+        return;
+      }
       setError(errorMessage(err));
     } finally {
       setReordering(false);
@@ -484,7 +902,13 @@ function TeamStopwatch({
     <div className="space-y-4">
       {error && <Alert>{error}</Alert>}
       {message && <Alert tone="green">{message}</Alert>}
-      {timeUp && <Alert tone="rose">¡Tiempo de la posta cumplido! El cronómetro se detuvo automáticamente. Indicá cuántos metros completó el último nadador para cerrar la posta.</Alert>}
+      {timeUp && (
+        <Alert tone="rose">
+          {readOnly
+            ? '¡Tiempo de la posta cumplido! Quien cronometra está cerrando la posta.'
+            : '¡Tiempo de la posta cumplido! El cronómetro se detuvo automáticamente. Indicá cuántos metros completó el último nadador para cerrar la posta.'}
+        </Alert>
+      )}
 
       {/* Reloj de la posta */}
       <Card>
@@ -511,7 +935,7 @@ function TeamStopwatch({
       </Card>
 
       {/* Pasada en curso (o cierre automático al cumplirse el tiempo) */}
-      {!locked && timeUp && currentMember && (
+      {!locked && timeUp && currentMember && !readOnly && (
         <Card className="ring-2 ring-rose-400">
           <div className="space-y-4">
             <div className="text-center">
@@ -579,7 +1003,7 @@ function TeamStopwatch({
               {formatStopwatch(legElapsed)}
             </p>
 
-            {running ? (
+            {readOnly ? null : running ? (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_auto]">
                 <button
                   type="button"
@@ -614,7 +1038,7 @@ function TeamStopwatch({
       {locked && (
         <Alert tone="green">
           Posta cerrada · {formatMeters(meters)} · estado {local.status}.
-          {mode === 'organizer' ? ' Podés reabrirla para corregir.' : ''}
+          {mode === 'organizer' && !readOnly ? ' Podés reabrirla para corregir.' : ''}
         </Alert>
       )}
 
@@ -622,7 +1046,9 @@ function TeamStopwatch({
       <Card
         title="Orden de salida"
         actions={
-          !canReorder ? <span className="text-xs text-slate-500">Se puede cambiar antes de largar la primera pasada</span> : undefined
+          !canReorder && !readOnly ? (
+            <span className="text-xs text-slate-500">Se puede cambiar antes de largar la primera pasada</span>
+          ) : undefined
         }
       >
         <ol className="space-y-2">
@@ -670,21 +1096,23 @@ function TeamStopwatch({
       <Card
         title={planillaMode ? 'Planilla de pasadas' : 'Pasadas registradas'}
         actions={
-          <div className="flex gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setPlanillaMode((m) => !m)}>
-              {planillaMode ? 'Ver resumen' : 'Editar planilla'}
-            </Button>
-            {!planillaMode && !locked && (
-              <Button size="sm" variant="ghost" className="text-rose-700" onClick={undoLeg} disabled={running || local.legs.length === 0}>
-                Deshacer última
+          readOnly ? undefined : (
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setPlanillaMode((m) => !m)}>
+                {planillaMode ? 'Ver resumen' : 'Editar planilla'}
               </Button>
-            )}
-          </div>
+              {!planillaMode && !locked && (
+                <Button size="sm" variant="ghost" className="text-rose-700" onClick={undoLeg} disabled={running || local.legs.length === 0}>
+                  Deshacer última
+                </Button>
+              )}
+            </div>
+          )
         }
       >
-        {local.legs.length === 0 && !planillaMode && <p className="text-sm text-slate-500">Todavía no hay pasadas registradas.</p>}
+        {local.legs.length === 0 && (!planillaMode || readOnly) && <p className="text-sm text-slate-500">Todavía no hay pasadas registradas.</p>}
 
-        {!planillaMode && local.legs.length > 0 && (
+        {(!planillaMode || readOnly) && local.legs.length > 0 && (
           <ul className="divide-y divide-slate-100 font-mono text-sm">
             {local.legs.map((leg) => {
               const m = byDni.get(leg.swimmerDni);
@@ -700,7 +1128,7 @@ function TeamStopwatch({
           </ul>
         )}
 
-        {planillaMode && (
+        {planillaMode && !readOnly && (
           <div className="space-y-3">
             <p className="text-xs text-slate-500">Corregí tiempos o nadadores a mano. Formato del tiempo: 28.45 o 1:05.20.</p>
             {local.legs.map((leg, index) => (
@@ -749,6 +1177,7 @@ function TeamStopwatch({
       </Card>
 
       {/* Cierre de la posta */}
+      {!readOnly && (
       <Card title="Cierre de la posta">
         {!closing && !locked && (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -790,9 +1219,16 @@ function TeamStopwatch({
           </div>
         )}
       </Card>
+      )}
 
       <p className="text-center text-xs text-slate-400">
-        {saving ? 'Guardando…' : local.pendingSync ? 'Pendiente de envío (sin conexión)' : 'Todo guardado'}
+        {readOnly
+          ? 'Vista en vivo · se actualiza sola'
+          : saving
+            ? 'Guardando…'
+            : local.pendingSync
+              ? 'Pendiente de envío (sin conexión)'
+              : 'Todo guardado'}
       </p>
     </div>
   );

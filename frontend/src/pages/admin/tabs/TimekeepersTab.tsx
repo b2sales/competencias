@@ -1,101 +1,163 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { Competition } from '@competencias/shared';
+import type { Competition, Team } from '@competencias/shared';
 import { api, errorMessage } from '../../../api';
 import { Alert, Badge, Button, Card, Spinner } from '../../../components/ui';
+import { personName, type TeamLockInfo } from '../../timekeeper/types';
 
-interface Teacher {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  active: boolean;
-}
+const LOCKS_REFRESH_MS = 10_000;
 
 export function TimekeepersTab({ competition, onSaved }: { competition: Competition; onSaved: (c: Competition) => void }) {
-  const [teachers, setTeachers] = useState<Teacher[] | null>(null);
-  const [selected, setSelected] = useState<string[]>(competition.timekeeperIds);
+  const [teams, setTeams] = useState<Team[] | null>(null);
+  const [locks, setLocks] = useState<TeamLockInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const code = competition.timekeeperCode ?? '';
+  const loginUrl = `${window.location.origin}/profesor/ingresar`;
+
+  const loadLocks = useCallback(async () => {
+    try {
+      const data = await api.get<{ locks: TeamLockInfo[] }>(`/api/competitions/${competition.id}/locks`);
+      setLocks(data.locks);
+    } catch {
+      // Si falla un refresco se conserva lo último que se mostró.
+    }
+  }, [competition.id]);
 
   useEffect(() => {
     api
-      .get<{ teachers: Teacher[] }>('/api/teachers')
-      .then((data) => setTeachers(data.teachers))
+      .get<{ teams: Team[] }>(`/api/competitions/${competition.id}/teams`)
+      .then((data) => setTeams(data.teams))
       .catch((err) => setError(errorMessage(err)));
-  }, []);
+    void loadLocks();
+    const timer = setInterval(() => void loadLocks(), LOCKS_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [competition.id, loadLocks]);
 
-  function toggle(id: string) {
-    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  async function copy(text: string, done: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage(done);
+    } catch {
+      setError('No se pudo copiar. Seleccionalo y copialo a mano.');
+    }
   }
 
-  async function save() {
-    setSaving(true);
+  async function regenerate() {
+    const confirmed = window.confirm(
+      'Se genera un código nuevo y el anterior deja de servir para ingresar. Quienes ya ingresaron siguen con su sesión. ¿Continuar?',
+    );
+    if (!confirmed) return;
+    setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      await api.put(`/api/competitions/${competition.id}/timekeepers`, { teacherIds: selected });
-      onSaved({ ...competition, timekeeperIds: selected });
-      setMessage('Cronometristas asignados');
+      const data = await api.post<{ timekeeperCode: string }>(`/api/competitions/${competition.id}/timekeeper-code`);
+      onSaved({ ...competition, timekeeperCode: data.timekeeperCode });
+      setMessage('Código nuevo generado');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   }
+
+  async function release(team: Team) {
+    const lock = locks.find((l) => l.teamId === team.id);
+    const confirmed = window.confirm(
+      `¿Liberar "${team.name}"${lock ? ` (lo cronometra ${personName(lock)})` : ''}? Otra persona va a poder tomarlo.`,
+    );
+    if (!confirmed) return;
+    setError(null);
+    try {
+      await api.del(`/api/competitions/${competition.id}/teams/${team.id}/lock`);
+      await loadLocks();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  const lockByTeam = new Map(locks.map((l) => [l.teamId, l]));
 
   return (
     <div className="space-y-4">
       {error && <Alert>{error}</Alert>}
       {message && <Alert tone="green">{message}</Alert>}
+
       <Card
-        title="Profesores que cronometran esta competencia"
+        title="Código de ingreso de cronometristas"
         actions={
           <div className="flex gap-2">
-            <Link to="/admin/profesores">
-              <Button variant="secondary" size="sm">
-                Gestionar profesores
-              </Button>
-            </Link>
-            <Button size="sm" onClick={save} disabled={saving}>
-              {saving ? 'Guardando…' : 'Guardar asignación'}
+            <Button size="sm" variant="secondary" onClick={() => copy(code, 'Código copiado')} disabled={!code}>
+              Copiar código
+            </Button>
+            <Button size="sm" variant="secondary" onClick={regenerate} disabled={busy}>
+              Generar uno nuevo
             </Button>
           </div>
         }
       >
-        <p className="mb-4 text-sm text-slate-600">
-          Cada profesor ingresa con su mail (código de 6 dígitos) en <strong>/profesor/ingresar</strong>. Solo ve esta competencia el día
-          de la carrera y hasta el día siguiente.
+        <div className="flex flex-col items-center gap-2 rounded-xl bg-brand-50 py-6">
+          <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">Código de la competencia</p>
+          <p className="select-all font-mono text-5xl font-extrabold tracking-widest text-navy">{code || '…'}</p>
+        </div>
+        <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm text-slate-600">
+          <li>
+            Cada cronometrista entra a{' '}
+            <button type="button" className="font-semibold text-brand-700 underline" onClick={() => copy(loginUrl, 'Link copiado')}>
+              {loginUrl}
+            </button>{' '}
+            desde su celular.
+          </li>
+          <li>Escribe el código (no distingue mayúsculas) y su nombre y apellido. No necesita mail ni cuenta.</li>
+          <li>
+            Elige el equipo (carril) que va a cronometrar. Su nombre queda registrado junto a los tiempos. Si otra persona ya lo cronometra,
+            ve lo mismo en solo lectura.
+          </li>
+        </ol>
+        <p className="mt-3 text-xs text-slate-500">
+          El código funciona el día de la competencia y hasta el final del día siguiente. Podés compartirlo con todos los cronometristas que necesites.
         </p>
-        {!teachers ? (
+      </Card>
+
+      <Card title="Equipos y cronometristas">
+        {!teams ? (
           <Spinner />
-        ) : teachers.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            Todavía no hay profesores cargados.{' '}
-            <Link className="text-brand-700 underline" to="/admin/profesores">
-              Cargá el primero
-            </Link>
-            .
-          </p>
+        ) : teams.length === 0 ? (
+          <p className="text-sm text-slate-500">Todavía no hay equipos armados.</p>
         ) : (
           <ul className="divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">
-            {teachers.map((teacher) => (
-              <li key={teacher.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                <label className="flex items-center gap-3">
-                  <input type="checkbox" checked={selected.includes(teacher.id)} onChange={() => toggle(teacher.id)} disabled={!teacher.active} />
-                  <span>
-                    <span className="font-medium">
-                      {teacher.lastName}, {teacher.firstName}
-                    </span>
-                    <span className="block text-xs text-slate-500">{teacher.email}</span>
-                  </span>
-                </label>
-                {!teacher.active && <Badge tone="rose">Desactivado</Badge>}
-              </li>
-            ))}
+            {teams.map((team) => {
+              const lock = lockByTeam.get(team.id);
+              return (
+                <li key={team.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div>
+                    <p className="font-medium">{team.name}</p>
+                    <p className="text-xs text-slate-500">{team.members.length} integrantes</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {lock ? <Badge tone="amber">Cronometra {personName(lock)}</Badge> : <Badge>Sin cronometrista</Badge>}
+                    <Link to={`/admin/competencias/${competition.id}/cronometro?team=${team.id}`}>
+                      <Button size="sm" variant="secondary">
+                        Abrir
+                      </Button>
+                    </Link>
+                    {lock && (
+                      <Button size="sm" variant="ghost" className="text-rose-700" onClick={() => release(team)}>
+                        Liberar
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
+        <p className="mt-3 text-xs text-slate-500">
+          Se actualiza solo. Si un celular se queda sin batería o sin señal, el equipo se libera solo en 1 minuto, o podés liberarlo acá.
+        </p>
       </Card>
     </div>
   );

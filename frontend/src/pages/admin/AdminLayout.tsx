@@ -7,7 +7,6 @@ const links = [
   { to: '/admin/competencias', label: 'Competencias' },
   { to: '/admin/nadadores', label: 'Nadadores' },
   { to: '/admin/estadisticas', label: 'Estadísticas' },
-  { to: '/admin/profesores', label: 'Profesores' },
 ];
 
 export function AdminLayout() {

@@ -216,6 +216,7 @@ export function ResultsTab({ competition }: { competition: Competition }) {
                 <Th>Estado</Th>
                 <Th>Puesto</Th>
                 <Th>Categoría</Th>
+                <Th>Cronometró</Th>
                 <Th className="text-right">Cronometraje</Th>
               </tr>
             </thead>
@@ -248,6 +249,11 @@ export function ResultsTab({ competition }: { competition: Competition }) {
                     </Td>
                     <Td>
                       <span className="text-xs">{genderCategoryLabel(team.genderCategory)} · {team.ageCategoryName ?? 'Sin categoría'}</span>
+                    </Td>
+                    <Td className="whitespace-normal text-xs">
+                      {result?.timekeepers && result.timekeepers.length > 0
+                        ? result.timekeepers.map((t) => `${t.firstName} ${t.lastName}`.trim()).join(', ')
+                        : '—'}
                     </Td>
                     <Td className="text-right">
                       <Link to={`/admin/competencias/${competition.id}/cronometro?team=${team.id}`}>

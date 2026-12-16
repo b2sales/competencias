@@ -16,6 +16,7 @@ export const unauthorized = (message = 'No autorizado') => new ApiError(401, mes
 export const forbidden = (message = 'Sin permisos') => new ApiError(403, message);
 export const notFound = (message = 'No encontrado') => new ApiError(404, message);
 export const conflict = (message: string) => new ApiError(409, message);
+export const tooManyRequests = (message: string) => new ApiError(429, message);
 export const unprocessable = (message: string) => new ApiError(422, message);
 
 const JSON_HEADERS = {

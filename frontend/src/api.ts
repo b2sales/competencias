@@ -14,7 +14,7 @@ type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /**
  * Cliente HTTP del panel. Elige el token según la ruta:
- * - /api/timekeeper/* usa la sesión del profesor cronometrista.
+ * - /api/timekeeper/* usa la sesión del cronometrista (código de la competencia).
  * - el resto usa el ID token de Cognito del organizador (si existe).
  */
 async function authorizationHeader(path: string): Promise<string | undefined> {
@@ -32,7 +32,10 @@ async function authorizationHeader(path: string): Promise<string | undefined> {
   }
 }
 
-export async function request<T = any>(path: string, options: { method?: Method; body?: unknown } = {}): Promise<T> {
+export async function request<T = any>(
+  path: string,
+  options: { method?: Method; body?: unknown; keepalive?: boolean } = {},
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const auth = await authorizationHeader(path);
@@ -42,6 +45,8 @@ export async function request<T = any>(path: string, options: { method?: Method;
     method: options.method ?? 'GET',
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    // Permite que el pedido termine aunque la pestaña se cierre (por ejemplo al liberar un equipo).
+    keepalive: options.keepalive,
   });
 
   if (response.status === 204) return undefined as T;
@@ -68,6 +73,8 @@ export const api = {
   post: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
   put: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
   del: <T = any>(path: string) => request<T>(path, { method: 'DELETE' }),
+  /** POST que sigue aunque se cierre la pestaña (liberar un equipo al salir). */
+  postKeepalive: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body, keepalive: true }),
 };
 
 export function errorMessage(error: unknown): string {

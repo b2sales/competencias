@@ -16,7 +16,9 @@ import {
   type IndividualResult,
   type Leg,
   type LegsPayload,
+  type PublicCompetition,
   type Registration,
+  type TimekeeperInfo,
   type Team,
   type TeamInput,
   type TeamMember,
@@ -24,6 +26,7 @@ import {
 } from '@competencias/shared';
 import { type Item, deleteItem, getItem, putItem, queryPartition, updateFields, deleteKeys } from './db.js';
 import { keys, prefixes } from './keys.js';
+import { mergeTimekeepers } from './lockLogic.js';
 import { conflict, notFound, unprocessable } from './http.js';
 
 /* -------------------------------------------------------------------------- */
@@ -76,8 +79,11 @@ export async function loadResultItems(compId: string): Promise<Item[]> {
 /*                               Derivados                                    */
 /* -------------------------------------------------------------------------- */
 
-export function publicCompetition(competition: Competition): Omit<Competition, 'timekeeperIds'> {
-  const { timekeeperIds: _omit, ...rest } = competition;
+/** Quita lo reservado al organizador (código de cronometristas y campos viejos). */
+export function publicCompetition(competition: Competition): PublicCompetition {
+  const { timekeeperCode: _code, timekeeperIds: _legacy, ...rest } = competition as Competition & {
+    timekeeperIds?: unknown;
+  };
   return rest;
 }
 
@@ -411,6 +417,8 @@ export async function buildResultsView(competition: Competition): Promise<Result
       timeMs: item.timeMs ?? null,
       categorySnapshot: item.categorySnapshot,
       manualPosition: (item.manualPosition as number | null | undefined) ?? null,
+      timedBy: (item.timedBy as TimekeeperInfo | null | undefined) ?? null,
+      timekeepers: (item.timekeepers as TimekeeperInfo[] | undefined) ?? [],
       positionInCategory: (item.manualPosition as number | null | undefined) ?? rank?.positionInCategory ?? null,
       overallPosition: rank?.overallPosition ?? null,
       teamName: stored?.name ?? item.teamName ?? 'Equipo',
@@ -505,7 +513,12 @@ export interface LegsSaveInput {
  * Guarda la planilla de pasadas de una posta.
  * Los integrantes deben pertenecer al equipo; la rotación la define el orden de salida.
  */
-export async function saveTeamLegs(competition: Competition, team: Team, payload: LegsPayload): Promise<TeamResult> {
+export async function saveTeamLegs(
+  competition: Competition,
+  team: Team,
+  payload: LegsPayload,
+  by: TimekeeperInfo,
+): Promise<TeamResult> {
   const posta = resolvePostaEvent(competition, team.eventId);
   const orderedDnis = [...team.members].sort((a, b) => a.order - b.order).map((m) => m.dni);
   const memberDnis = new Set(orderedDnis);
@@ -550,6 +563,8 @@ export async function saveTeamLegs(competition: Competition, team: Team, payload
       genderCategory: team.genderCategory,
     },
     manualPosition: (existing?.manualPosition as number | null | undefined) ?? null,
+    timedBy: by,
+    timekeepers: mergeTimekeepers(existing?.timekeepers as TimekeeperInfo[] | undefined, by),
     positionInCategory: null,
     overallPosition: null,
     teamName: team.name,

@@ -4,14 +4,12 @@ import { CompetenciasStack } from '../lib/competencias-stack';
 
 const app = new cdk.App();
 
-const sesFromEmail = app.node.tryGetContext('sesFromEmail') as string | undefined;
 const domainName = app.node.tryGetContext('domainName') as string | undefined;
 const hostedZoneId = app.node.tryGetContext('hostedZoneId') as string | undefined;
 const hostedZoneName = app.node.tryGetContext('hostedZoneName') as string | undefined;
 
 new CompetenciasStack(app, 'CompetenciasNatacionStack', {
   description: 'Competencias de natación - inscripciones, equipos, cronometraje y estadísticas (serverless)',
-  sesFromEmail: sesFromEmail ?? 'no-reply@example.com',
   domainName,
   hostedZoneId,
   hostedZoneName,

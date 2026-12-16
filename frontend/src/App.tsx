@@ -9,7 +9,6 @@ import { CompetitionsListPage } from './pages/admin/CompetitionsListPage';
 import { CompetitionFormPage } from './pages/admin/CompetitionFormPage';
 import { CompetitionDetailPage } from './pages/admin/CompetitionDetailPage';
 import { GlobalStatsPage } from './pages/admin/GlobalStatsPage';
-import { TeachersPage } from './pages/admin/TeachersPage';
 import { SwimmersPage } from './pages/admin/SwimmersPage';
 import { StopwatchPage } from './pages/timekeeper/StopwatchPage';
 import { InscripcionPage } from './pages/public/InscripcionPage';
@@ -32,7 +31,7 @@ function RequireOrganizer({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/** Protege las rutas del profesor cronometrista con la sesión por mail. */
+/** Protege las rutas del cronometrista: exige haber ingresado con el código de la competencia. */
 function RequireTeacher({ children }: { children: ReactNode }) {
   if (!getTeacherSession()) return <Navigate to="/profesor/ingresar" replace />;
   return <>{children}</>;
@@ -62,10 +61,9 @@ export default function App() {
         <Route path="competencias/:id/cronometro" element={<StopwatchPage mode="organizer" />} />
         <Route path="estadisticas" element={<GlobalStatsPage />} />
         <Route path="nadadores" element={<SwimmersPage />} />
-        <Route path="profesores" element={<TeachersPage />} />
       </Route>
 
-      {/* Profesor cronometrista */}
+      {/* Cronometrista (código de la competencia) */}
       <Route path="/profesor/ingresar" element={<TeacherLoginPage />} />
       <Route
         path="/profesor"

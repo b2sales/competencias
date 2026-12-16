@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isIsoDate } from './age.js';
 import { parseSwimTime } from './time.js';
 import { formatTeamAgeRange } from './categories.js';
+import { normalizeTimekeeperCode } from './timekeeperCode.js';
 
 const isoDate = z.string().refine(isIsoDate, 'Fecha inválida (formato AAAA-MM-DD)');
 
@@ -75,7 +76,6 @@ export const competitionInputSchema = z
     postaDurationMinutes: z.number().int().min(1).max(240).default(30),
     postaDefaultLegMeters: legDistanceSchema.default(50),
     events: z.array(competitionEventSchema).max(40).default([]),
-    timekeeperIds: z.array(z.string().min(1)).max(50).default([]),
   })
   .superRefine((value, ctx) => {
     if (value.type === 'INDIVIDUAL_Y_POSTAS' && value.events.length === 0) {
@@ -201,26 +201,28 @@ export const individualResultsSchema = z.object({
     .max(500),
 });
 
-export const teacherInputSchema = z.object({
-  firstName: z.string().trim().min(2).max(60),
-  lastName: z.string().trim().min(2).max(60),
-  email: z.string().trim().toLowerCase().email('Mail inválido').max(120),
-  active: z.boolean().default(true),
+/** Ingreso de cronometristas: código de la competencia + nombre y apellido. */
+export const timekeeperLoginSchema = z.object({
+  code: z
+    .string()
+    .transform((v) => normalizeTimekeeperCode(v))
+    .refine((v) => v.length >= 5, 'Ingresá el código de la competencia'),
+  firstName: z.string().trim().min(2, 'Ingresá tu nombre').max(60),
+  lastName: z.string().trim().min(2, 'Ingresá tu apellido').max(60),
 });
 
-export type TeacherInput = z.infer<typeof teacherInputSchema>;
+export type TimekeeperLoginInput = z.infer<typeof timekeeperLoginSchema>;
 
-export const requestCodeSchema = z.object({
-  email: z.string().trim().toLowerCase().email().max(120),
+/** Pedido de reserva de un equipo; `force` toma el control si ya lo tiene otra persona. */
+export const claimSchema = z.object({
+  force: z.boolean().optional(),
 });
 
-export const verifyCodeSchema = z.object({
-  email: z.string().trim().toLowerCase().email().max(120),
-  code: z.string().regex(/^\d{6}$/, 'El código tiene 6 dígitos'),
-});
-
-export const timekeeperAssignSchema = z.object({
-  teacherIds: z.array(z.string().min(1)).max(50),
+/** Latido del cronometrista: renueva la reserva y publica el estado en vivo. */
+export const liveStateSchema = z.object({
+  postaElapsedMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).nullable().default(null),
+  legElapsedMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).nullable().default(null),
+  closed: z.boolean().default(false),
 });
 
 export const teamPositionSchema = z.object({

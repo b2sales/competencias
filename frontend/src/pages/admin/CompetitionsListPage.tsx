@@ -42,9 +42,9 @@ export function CompetitionsListPage() {
         ...competition,
         name: `${competition.name} (copia)`,
         status: 'OPEN',
-        timekeeperIds: [],
       } as Partial<Competition>;
       delete copy.id;
+      delete copy.timekeeperCode;
       delete copy.createdAt;
       delete copy.updatedAt;
       const created = await api.post<{ competition: Competition }>('/api/competitions', copy);

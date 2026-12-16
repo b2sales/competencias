@@ -25,7 +25,6 @@ const competition: Competition = {
   postaDurationMinutes: 30,
   postaDefaultLegMeters: 50,
   events: [],
-  timekeeperIds: [],
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 };

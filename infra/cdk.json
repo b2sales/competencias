@@ -16,7 +16,6 @@
     "@aws-cdk/aws-events:eventsTargetQueueSameAccount": true,
     "@aws-cdk/aws-iam:standardizedServicePrincipals": true,
     "@aws-cdk/aws-ecs:disableExplicitDeploymentControllerForCircuitBreaker": true,
-    "sesFromEmail": "soporte@b2sales.io",
     "domainName": "competencias.b2sales.io",
     "hostedZoneId": "Z087148111ZQIZZIWY83N",
     "hostedZoneName": "b2sales.io",

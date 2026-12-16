@@ -10,7 +10,6 @@ import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -21,8 +20,6 @@ import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 export interface CompetenciasStackProps extends cdk.StackProps {
-  /** Mail verificado en SES desde el que salen los códigos de los profesores. */
-  sesFromEmail: string;
   /** Dominio personalizado opcional para CloudFront (ej. competencias.b2sales.io). */
   domainName?: string;
   /** ID de la Hosted Zone en Route 53 (requerido si se indica domainName). */
@@ -96,7 +93,7 @@ export class CompetenciasStack extends cdk.Stack {
 
     /* ------------------------- Secreto de sesión ------------------------ */
 
-    // Clave HMAC para códigos de profesores y JWT de sesión (Secrets Manager).
+    // Clave para firmar el JWT de sesión de los cronometristas (Secrets Manager).
     const sessionSecret = new secretsmanager.Secret(this, 'SessionSecret', {
       description: 'Clave de firma para sesiones de profesores cronometristas',
       generateSecretString: { excludePunctuation: true, passwordLength: 64 },
@@ -121,7 +118,6 @@ export class CompetenciasStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         SESSION_SECRET_ARN: sessionSecret.secretArn,
-        SES_FROM_EMAIL: props.sesFromEmail,
         NODE_OPTIONS: '--enable-source-maps',
       },
       bundling: {
@@ -137,12 +133,6 @@ export class CompetenciasStack extends cdk.Stack {
 
     table.grantReadWriteData(apiFunction);
     sessionSecret.grantRead(apiFunction);
-    apiFunction.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['ses:SendEmail'],
-        resources: ['*'],
-      }),
-    );
 
     /* ---------------------------- API Gateway --------------------------- */
 
@@ -164,7 +154,7 @@ export class CompetenciasStack extends cdk.Stack {
       userPoolClients: [userPoolClient],
     });
 
-    // Rutas públicas (QR de inscripción y login de profesores): sin credenciales.
+    // Rutas públicas (QR de inscripción e ingreso de cronometristas con código): sin credenciales.
     httpApi.addRoutes({
       path: '/api/public/{proxy+}',
       methods: [apigw.HttpMethod.ANY],
@@ -175,7 +165,7 @@ export class CompetenciasStack extends cdk.Stack {
       methods: [apigw.HttpMethod.ANY],
       integration,
     });
-    // Cronometraje de profesores: el JWT de sesión propio se valida dentro de la Lambda.
+    // Cronometraje: el JWT de sesión propio se valida dentro de la Lambda.
     httpApi.addRoutes({
       path: '/api/timekeeper/{proxy+}',
       methods: [apigw.HttpMethod.ANY],

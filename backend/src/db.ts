@@ -49,6 +49,46 @@ export async function putItem(item: Item, options: { ifNotExists?: boolean } = {
   );
 }
 
+/**
+ * Inserta o reemplaza un ítem solo si se cumple la condición (ConditionExpression de DynamoDB).
+ * Devuelve `false` si la condición falla; cualquier otro error se propaga.
+ */
+export async function putItemIf(
+  item: Item,
+  condition: string,
+  values: Record<string, unknown> = {},
+  names?: Record<string, string>,
+): Promise<boolean> {
+  try {
+    await client.send(
+      new PutCommand({
+        TableName: tableName(),
+        Item: item,
+        ConditionExpression: condition,
+        ExpressionAttributeValues: Object.keys(values).length > 0 ? values : undefined,
+        ExpressionAttributeNames: names,
+      }),
+    );
+    return true;
+  } catch (error) {
+    if (isConditionalCheckFailed(error)) return false;
+    throw error;
+  }
+}
+
+/** Suma `by` a un campo numérico de forma atómica (lo crea en 0 si no existe). */
+export async function incrementField(PK: string, SK: string, field: string, by = 1): Promise<void> {
+  await client.send(
+    new UpdateCommand({
+      TableName: tableName(),
+      Key: { PK, SK },
+      UpdateExpression: 'ADD #f :by',
+      ExpressionAttributeNames: { '#f': field },
+      ExpressionAttributeValues: { ':by': by },
+    }),
+  );
+}
+
 /** Actualiza campos puntuales de un ítem existente. */
 export async function updateFields(
   PK: string,

@@ -1,22 +1,21 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import type { Ctx } from './handlers/context.js';
 import { parseBody, unauthorized, notFound, errorResponse } from './http.js';
-import { verifyTeacherToken } from './auth.js';
+import { verifyTimekeeperToken } from './auth.js';
 import * as competitions from './handlers/competitions.js';
 import * as publicHandlers from './handlers/public.js';
-import * as teacherAuth from './handlers/teacherAuth.js';
+import * as timekeeperAuth from './handlers/timekeeperAuth.js';
 import * as timekeeper from './handlers/timekeeper.js';
-import * as teachers from './handlers/teachers.js';
 import * as swimmers from './handlers/swimmers.js';
 import * as stats from './handlers/stats.js';
 
 /**
  * Autenticación por grupo de rutas:
- * - public: sin credenciales (inscripción por QR, login de profesores).
- * - teacher: JWT de sesión del profesor cronometrista (validado aquí).
+ * - public: sin credenciales (inscripción por QR, ingreso de cronometristas con código).
+ * - timekeeper: JWT de sesión del cronometrista (validado aquí).
  * - organizer: JWT de Cognito validado por el authorizer de API Gateway.
  */
-type Auth = 'public' | 'teacher' | 'organizer';
+type Auth = 'public' | 'timekeeper' | 'organizer';
 type Handler = (ctx: Ctx) => Promise<APIGatewayProxyStructuredResultV2> | APIGatewayProxyStructuredResultV2;
 
 interface Route {
@@ -43,14 +42,17 @@ const routes: Route[] = [
   compile('DELETE', '/api/public/competitions/:id/registrations/:dni', 'public', publicHandlers.cancelPublicRegistration),
   compile('GET', '/api/public/swimmers/:dni', 'public', publicHandlers.getSwimmerProfile),
   compile('POST', '/api/public/competitions/:id/registrations', 'public', publicHandlers.registerSwimmer),
-  compile('POST', '/api/teacher-auth/request-code', 'public', teacherAuth.requestCode),
-  compile('POST', '/api/teacher-auth/verify-code', 'public', teacherAuth.verifyCode),
+  compile('POST', '/api/teacher-auth/login', 'public', timekeeperAuth.login),
 
-  // Profesor cronometrista
-  compile('GET', '/api/timekeeper/competitions', 'teacher', timekeeper.teacherListCompetitions),
-  compile('GET', '/api/timekeeper/competitions/:id', 'teacher', timekeeper.teacherView),
-  compile('PUT', '/api/timekeeper/competitions/:id/teams/:teamId/order', 'teacher', timekeeper.teacherSetOrder),
-  compile('PUT', '/api/timekeeper/competitions/:id/teams/:teamId/legs', 'teacher', timekeeper.teacherSaveLegs),
+  // Cronometrista (ingresa con el código de la competencia)
+  compile('GET', '/api/timekeeper/competitions/:id', 'timekeeper', timekeeper.teacherView),
+  compile('GET', '/api/timekeeper/competitions/:id/locks', 'timekeeper', timekeeper.teacherLocks),
+  compile('POST', '/api/timekeeper/competitions/:id/teams/:teamId/claim', 'timekeeper', timekeeper.teacherClaim),
+  compile('POST', '/api/timekeeper/competitions/:id/teams/:teamId/heartbeat', 'timekeeper', timekeeper.teacherHeartbeat),
+  compile('POST', '/api/timekeeper/competitions/:id/teams/:teamId/release', 'timekeeper', timekeeper.teacherRelease),
+  compile('GET', '/api/timekeeper/competitions/:id/teams/:teamId/live', 'timekeeper', timekeeper.teacherLive),
+  compile('PUT', '/api/timekeeper/competitions/:id/teams/:teamId/order', 'timekeeper', timekeeper.teacherSetOrder),
+  compile('PUT', '/api/timekeeper/competitions/:id/teams/:teamId/legs', 'timekeeper', timekeeper.teacherSaveLegs),
 
   // Organizador (Cognito)
   compile('GET', '/api/competitions', 'organizer', competitions.listCompetitions),
@@ -58,7 +60,7 @@ const routes: Route[] = [
   compile('GET', '/api/competitions/:id', 'organizer', competitions.getCompetition),
   compile('PUT', '/api/competitions/:id', 'organizer', competitions.updateCompetition),
   compile('DELETE', '/api/competitions/:id', 'organizer', competitions.deleteCompetition),
-  compile('PUT', '/api/competitions/:id/timekeepers', 'organizer', competitions.setTimekeepers),
+  compile('POST', '/api/competitions/:id/timekeeper-code', 'organizer', competitions.regenerateTimekeeperCode),
 
   compile('GET', '/api/competitions/:id/registrations', 'organizer', competitions.listRegistrations),
   compile('POST', '/api/competitions/:id/registrations', 'organizer', competitions.createRegistration),
@@ -75,6 +77,8 @@ const routes: Route[] = [
   compile('PUT', '/api/competitions/:id/teams/:teamId/position', 'organizer', competitions.setTeamPosition),
 
   compile('GET', '/api/competitions/:id/timekeeper-view', 'organizer', timekeeper.organizerView),
+  compile('GET', '/api/competitions/:id/locks', 'organizer', timekeeper.organizerLocks),
+  compile('DELETE', '/api/competitions/:id/teams/:teamId/lock', 'organizer', timekeeper.organizerReleaseLock),
   compile('PUT', '/api/competitions/:id/teams/:teamId/order', 'organizer', timekeeper.organizerSetOrder),
   compile('PUT', '/api/competitions/:id/teams/:teamId/legs', 'organizer', timekeeper.organizerSaveLegs),
 
@@ -86,10 +90,6 @@ const routes: Route[] = [
   compile('GET', '/api/swimmers', 'organizer', swimmers.listSwimmers),
   compile('POST', '/api/swimmers', 'organizer', swimmers.createSwimmer),
   compile('PUT', '/api/swimmers/:dni', 'organizer', swimmers.updateSwimmer),
-
-  compile('GET', '/api/teachers', 'organizer', teachers.listTeachers),
-  compile('POST', '/api/teachers', 'organizer', teachers.createTeacher),
-  compile('PUT', '/api/teachers/:id', 'organizer', teachers.updateTeacher),
 ];
 
 function readBody(event: APIGatewayProxyEventV2): unknown {
@@ -97,6 +97,16 @@ function readBody(event: APIGatewayProxyEventV2): unknown {
     ? Buffer.from(event.body, 'base64').toString('utf8')
     : event.body;
   return parseBody(raw);
+}
+
+/**
+ * IP del visitante. El tráfico llega por CloudFront, así que `sourceIp` es la del borde de CloudFront;
+ * CloudFront agrega la IP real al final de X-Forwarded-For (lo anterior puede venir falsificado).
+ */
+export function clientIp(event: APIGatewayProxyEventV2): string {
+  const forwarded = event.headers?.['x-forwarded-for'];
+  const last = forwarded?.split(',').pop()?.trim();
+  return last || event.requestContext.http.sourceIp;
 }
 
 export async function dispatch(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
@@ -117,10 +127,11 @@ export async function dispatch(event: APIGatewayProxyEventV2): Promise<APIGatewa
       params,
       body: readBody(event),
       query: event.queryStringParameters ?? {},
+      sourceIp: clientIp(event),
     };
 
-    if (route.auth === 'teacher') {
-      ctx.teacherId = await verifyTeacherToken(event.headers.authorization ?? event.headers.Authorization);
+    if (route.auth === 'timekeeper') {
+      ctx.timekeeper = await verifyTimekeeperToken(event.headers.authorization ?? event.headers.Authorization);
     }
     if (route.auth === 'organizer') {
       const claims = (event.requestContext as any).authorizer?.jwt?.claims;

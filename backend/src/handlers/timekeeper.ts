@@ -1,69 +1,155 @@
 import {
-  endOfDayAfterCompetition,
+  claimSchema,
   isTimekeepingWindowOpen,
+  liveStateSchema,
   type Competition,
+  type TimekeeperInfo,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
-import { loadCompetition, stripKeys } from '../domain.js';
-import { getItem, queryGsi1 } from '../db.js';
-import { keys, gsi } from '../keys.js';
-import { forbidden, ok, unauthorized } from '../http.js';
+import { loadCompetition, loadTeam, stripKeys } from '../domain.js';
+import { getItem } from '../db.js';
+import { keys } from '../keys.js';
+import { conflict, forbidden, noContent, ok } from '../http.js';
+import type { TimekeeperSession } from '../auth.js';
 import { reorderTeam, saveLegsForTeam, timekeeperView } from './competitions.js';
+import {
+  claimTeam,
+  ensureLockOwner,
+  forceReleaseTeam,
+  holderView,
+  loadActiveLocks,
+  loadLock,
+  releaseTeam,
+} from '../locks.js';
+import { isLockActive, liveAgeMs } from '../lockLogic.js';
 
 /**
- * Control de acceso del profesor cronometrista:
- * - el profesor sigue activo,
- * - está asignado a la competencia,
+ * Control de acceso del cronometrista:
+ * - el token es de esta competencia,
  * - estamos dentro de la ventana (día de la competencia + día siguiente).
  */
-export async function assertTeacherAccess(competitionId: string, teacherId: string): Promise<Competition> {
-  const teacherKey = keys.teacher(teacherId);
-  const teacher = await getItem(teacherKey.PK, teacherKey.SK);
-  if (!teacher || !teacher.active) throw unauthorized('Tu acceso está desactivado');
-
-  const competition = await loadCompetition(competitionId);
-  if (!competition.timekeeperIds.includes(teacherId)) {
-    throw forbidden('No estás asignado como cronometrista de esta competencia');
+export async function assertTimekeeperAccess(
+  competitionId: string,
+  session: TimekeeperSession,
+): Promise<Competition> {
+  if (session.competitionId !== competitionId) {
+    throw forbidden('Tu código es de otra competencia');
   }
+  const competition = await loadCompetition(competitionId);
   if (!isTimekeepingWindowOpen(competition.date, Date.now())) {
     throw forbidden('El cronometraje se habilita el día de la competencia y vence al día siguiente');
   }
   return competition;
 }
 
-/* ----------------------------- Profesor -------------------------------- */
-
-export async function teacherListCompetitions({ teacherId }: Ctx) {
-  const items = await queryGsi1(gsi.competitions);
-  const now = Date.now();
-  const competitions = items
-    .map((item) => stripKeys<Competition>(item))
-    .filter((c) => c.timekeeperIds.includes(teacherId!))
-    .filter((c) => now <= endOfDayAfterCompetition(c.date))
-    .map(({ timekeeperIds: _omit, ...rest }) => rest);
-  return ok({ competitions });
+function timekeeperInfo(session: TimekeeperSession): TimekeeperInfo {
+  return { firstName: session.firstName, lastName: session.lastName, sessionId: session.sessionId };
 }
 
-export async function teacherView({ params, teacherId }: Ctx) {
-  await assertTeacherAccess(params.id, teacherId!);
+/* ----------------------------- Cronometrista ---------------------------- */
+
+export async function teacherView({ params, timekeeper }: Ctx) {
+  await assertTimekeeperAccess(params.id, timekeeper!);
   return timekeeperView(params.id);
 }
 
-export async function teacherSetOrder({ params, body, teacherId }: Ctx) {
-  await assertTeacherAccess(params.id, teacherId!);
+/** Equipos que hoy tienen cronometrista (para mostrar "ocupado" en el selector). */
+export async function teacherLocks({ params, timekeeper }: Ctx) {
+  await assertTimekeeperAccess(params.id, timekeeper!);
+  const locks = await loadActiveLocks(params.id);
+  return ok({ locks, serverNow: Date.now() });
+}
+
+/**
+ * Pide el equipo: si está libre queda reservado para esta persona (modo escritura);
+ * si lo tiene otra persona, devuelve su nombre y la pantalla queda en solo lectura.
+ * Con `force: true` toma el control.
+ */
+export async function teacherClaim({ params, body, timekeeper }: Ctx) {
+  const competition = await assertTimekeeperAccess(params.id, timekeeper!);
+  await loadTeam(competition.id, params.teamId);
+  const { force } = claimSchema.parse(body ?? {});
+  const result = await claimTeam(competition.id, params.teamId, timekeeper!, { force });
+  return ok(result);
+}
+
+/** Renueva la reserva y publica el estado en vivo del reloj. Responde 409 si perdió el equipo. */
+export async function teacherHeartbeat({ params, body, timekeeper }: Ctx) {
+  const competition = await assertTimekeeperAccess(params.id, timekeeper!);
+  const live = liveStateSchema.parse(body ?? {});
+  const result = await claimTeam(competition.id, params.teamId, timekeeper!, { live });
+  if (result.mode === 'readonly') {
+    throw conflict(
+      `Este equipo pasó a ser cronometrado por ${result.holder.firstName} ${result.holder.lastName}. Quedaste en solo lectura.`,
+    );
+  }
+  return ok({ mode: 'write', serverNow: result.serverNow });
+}
+
+export async function teacherRelease({ params, timekeeper }: Ctx) {
+  await assertTimekeeperAccess(params.id, timekeeper!);
+  await releaseTeam(params.id, params.teamId, timekeeper!);
+  return noContent();
+}
+
+/** Vista en vivo de un equipo, para quien lo mira en solo lectura. */
+export async function teacherLive({ params, timekeeper }: Ctx) {
+  const competition = await assertTimekeeperAccess(params.id, timekeeper!);
+  const team = await loadTeam(competition.id, params.teamId);
+  const resultKey = keys.teamResult(competition.id, team.eventId, team.id);
+  const [resultItem, lock] = await Promise.all([
+    getItem(resultKey.PK, resultKey.SK),
+    loadLock(competition.id, team.id),
+  ]);
+  const now = Date.now();
+  const active = isLockActive(lock, now) ? lock : null;
+  return ok({
+    team: { ...team, members: [...team.members].sort((a, b) => a.order - b.order) },
+    result: resultItem ? stripKeys(resultItem) : null,
+    holder: active
+      ? { ...holderView(active), isMe: active.sessionId === timekeeper!.sessionId }
+      : null,
+    live: active?.live ?? null,
+    liveAgeMs: active ? liveAgeMs(active, now) : 0,
+    serverNow: now,
+  });
+}
+
+export async function teacherSetOrder({ params, body, timekeeper }: Ctx) {
+  await assertTimekeeperAccess(params.id, timekeeper!);
+  await ensureLockOwner(params.id, params.teamId, timekeeper!);
   const team = await reorderTeam(params.id, params.teamId, body);
   return ok({ team });
 }
 
-export async function teacherSaveLegs({ params, body, teacherId }: Ctx) {
-  await assertTeacherAccess(params.id, teacherId!);
-  return saveLegsForTeam(params.id, params.teamId, body);
+export async function teacherSaveLegs({ params, body, timekeeper }: Ctx) {
+  await assertTimekeeperAccess(params.id, timekeeper!);
+  await ensureLockOwner(params.id, params.teamId, timekeeper!);
+  return saveLegsForTeam(params.id, params.teamId, body, timekeeperInfo(timekeeper!));
 }
 
 /* ---------------------------- Organizador ------------------------------- */
 
+function organizerInfo(claims: Ctx['claims']): TimekeeperInfo {
+  const email = (claims?.email as string | undefined) ?? undefined;
+  return { firstName: 'Organizador', lastName: email ?? '', organizerEmail: email };
+}
+
 export function organizerView({ params }: Ctx) {
   return timekeeperView(params.id);
+}
+
+export async function organizerLocks({ params }: Ctx) {
+  await loadCompetition(params.id);
+  const locks = await loadActiveLocks(params.id);
+  return ok({ locks, serverNow: Date.now() });
+}
+
+/** El organizador libera un equipo (por ejemplo, si un celular se quedó sin batería). */
+export async function organizerReleaseLock({ params }: Ctx) {
+  await loadCompetition(params.id);
+  await forceReleaseTeam(params.id, params.teamId);
+  return noContent();
 }
 
 export async function organizerSetOrder({ params, body }: Ctx) {
@@ -72,6 +158,6 @@ export async function organizerSetOrder({ params, body }: Ctx) {
   return ok({ team });
 }
 
-export function organizerSaveLegs({ params, body }: Ctx) {
-  return saveLegsForTeam(params.id, params.teamId, body);
+export function organizerSaveLegs({ params, body, claims }: Ctx) {
+  return saveLegsForTeam(params.id, params.teamId, body, organizerInfo(claims));
 }

@@ -47,7 +47,7 @@ export function LoginPage() {
             {loading ? 'Ingresando…' : 'Ingresar'}
           </Button>
           <p className="text-center text-xs text-slate-500">
-            Las cuentas las crea el administrador. Si sos profesor cronometrista, ingresá desde{' '}
+            Las cuentas las crea el administrador. Si sos cronometrista, ingresá con el código de la competencia desde{' '}
             <a className="text-brand-700 underline" href="/profesor/ingresar">
               /profesor/ingresar
             </a>

@@ -37,6 +37,7 @@ interface TeamStatsPayload {
     genderCategory: string;
     manualPosition?: number | null;
     members: string[];
+    timekeepers?: string[];
   }[];
   podiums?: { first: number; second: number; third: number; total: number };
   groups: { key: string; count: number; averageDistanceMeters: number; averageTimeMs: number | null }[];
@@ -466,6 +467,7 @@ function TeamStats() {
                 <Th>Metros</Th>
                 <Th>Tiempo</Th>
                 <Th>Puesto</Th>
+                <Th>Cronometró</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -480,6 +482,7 @@ function TeamStats() {
                   <Td>{t.distanceMeters} m</Td>
                   <Td className="font-mono">{formatSwimTime(t.timeMs)}</Td>
                   <Td className="font-semibold">{t.manualPosition != null ? ordinal(t.manualPosition) : '—'}</Td>
+                  <Td className="whitespace-normal text-xs">{t.timekeepers && t.timekeepers.length > 0 ? t.timekeepers.join(', ') : '—'}</Td>
                 </tr>
               ))}
             </tbody>

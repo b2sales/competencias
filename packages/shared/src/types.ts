@@ -56,9 +56,36 @@ export interface Competition {
   postaDurationMinutes: number;
   postaDefaultLegMeters: LegDistance;
   events: CompetitionEvent[];
-  timekeeperIds: string[];
+  /** Código de ingreso de cronometristas (ej. POST4821). Solo lo ve el organizador. */
+  timekeeperCode?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Competencia sin datos reservados al organizador (la que ven cronometristas y público). */
+export type PublicCompetition = Omit<Competition, 'timekeeperCode'>;
+
+/** Persona que tomó los tiempos de un equipo. */
+export interface TimekeeperInfo {
+  firstName: string;
+  lastName: string;
+  /** Id de la sesión de ingreso (vacío si fue el organizador). */
+  sessionId?: string;
+  /** Mail del organizador, si fue él quien cronometró desde el panel. */
+  organizerEmail?: string;
+}
+
+/**
+ * Estado en vivo de un equipo que se está cronometrando (para la vista de solo lectura).
+ * Se publica como tiempos transcurridos (no como horas de reloj) para no depender de que
+ * los relojes de los celulares estén sincronizados.
+ */
+export interface LiveTeamState {
+  /** Ms transcurridos de la posta al momento de publicar (null si todavía no largó). */
+  postaElapsedMs: number | null;
+  /** Ms transcurridos de la pasada en curso (null si no hay pasada corriendo). */
+  legElapsedMs: number | null;
+  closed: boolean;
 }
 
 export interface Registration {
@@ -137,6 +164,10 @@ export interface TeamResult {
   categorySnapshot: CategorySnapshot;
   /** Puesto oficial cargado manualmente por el organizador (ej. torneos interclubes). */
   manualPosition?: number | null;
+  /** Quien cargó por última vez los tiempos del equipo. */
+  timedBy?: TimekeeperInfo | null;
+  /** Todas las personas que cronometraron este equipo (sin repetir). */
+  timekeepers?: TimekeeperInfo[];
   positionInCategory: number | null;
   overallPosition: number | null;
 }

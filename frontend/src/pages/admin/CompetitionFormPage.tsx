@@ -30,7 +30,6 @@ const EMPTY_DRAFT: Draft = {
   postaDurationMinutes: 30,
   postaDefaultLegMeters: 50,
   events: [],
-  timekeeperIds: [],
 };
 
 export function CompetitionFormPage() {

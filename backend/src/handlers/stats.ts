@@ -186,6 +186,9 @@ export async function teamsStats() {
     ageCategoryName: (item.categorySnapshot?.ageCategoryName as string | null) ?? 'Sin categoría',
     genderCategory: (item.categorySnapshot?.genderCategory as string) ?? 'UNICA',
     manualPosition: (item.manualPosition as number | null | undefined) ?? null,
+    timekeepers: ((item.timekeepers as { firstName: string; lastName: string }[] | undefined) ?? []).map((t) =>
+      `${t.firstName} ${t.lastName}`.trim(),
+    ),
     members: ((item.members as { firstName: string; lastName: string; age: number }[]) ?? []).map(
       (m) => `${m.firstName} ${m.lastName} (${m.age})`,
     ),

@@ -15,6 +15,7 @@ import {
   type Registration,
   type Team,
   type TeamMember,
+  type TimekeeperInfo,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
 import {
@@ -31,6 +32,7 @@ import {
   loadRegistrations,
   loadTeam,
   loadTeams,
+  publicCompetition,
   resolvePostaEvent,
   saveIndividualResults,
   saveTeamLegs,
@@ -39,7 +41,9 @@ import {
 } from '../domain.js';
 import { deleteItem, getItem, isConditionalCheckFailed, putItem, queryGsi1, updateFields } from '../db.js';
 import { gsi, keys } from '../keys.js';
-import { badRequest, conflict, noContent, ok, unprocessable } from '../http.js';
+import { conflict, noContent, ok, unprocessable } from '../http.js';
+import { assignTimekeeperCode, removeTimekeeperCode } from '../timekeeperCodes.js';
+import { loadActiveLocks } from '../locks.js';
 
 /* -------------------------------------------------------------------------- */
 /*                                ABM Competencias                             */
@@ -86,6 +90,10 @@ export async function listCompetitions() {
 
 export async function getCompetition({ params }: Ctx) {
   const competition = await loadCompetition(params.id);
+  // Competencias anteriores al ingreso por código: se les genera el código la primera vez que se abren.
+  if (!competition.timekeeperCode) {
+    competition.timekeeperCode = await assignTimekeeperCode(competition);
+  }
   const [registrations, teams] = await Promise.all([loadRegistrations(competition.id), loadTeams(competition.id)]);
   return ok({
     competition,
@@ -114,6 +122,7 @@ export async function createCompetition({ body, claims }: Ctx) {
     },
     { ifNotExists: true },
   );
+  competition.timekeeperCode = await assignTimekeeperCode(competition);
   return ok({ competition }, 201);
 }
 
@@ -128,12 +137,13 @@ export async function updateCompetition({ params, body }: Ctx) {
     }
   }
 
-  // Los cronometristas se asignan con su propio endpoint: el PUT no los modifica.
+  // El código de cronometristas tiene su propio endpoint: el PUT no lo modifica.
+  const { timekeeperIds: _legacyTimekeepers, ...currentFields } = current as Competition & { timekeeperIds?: unknown };
   const updated: Competition = {
-    ...current,
+    ...currentFields,
     ...input,
     id: current.id,
-    timekeeperIds: current.timekeeperIds,
+    timekeeperCode: current.timekeeperCode,
     createdAt: current.createdAt,
     updatedAt: new Date().toISOString(),
   };
@@ -149,26 +159,17 @@ export async function updateCompetition({ params, body }: Ctx) {
 }
 
 export async function deleteCompetition({ params }: Ctx) {
-  await loadCompetition(params.id);
+  const competition = await loadCompetition(params.id);
   await deleteCompetitionCascade(params.id);
+  if (competition.timekeeperCode) await removeTimekeeperCode(competition.timekeeperCode);
   return noContent();
 }
 
-/** Asigna los profesores que pueden cronometrar la competencia. */
-export async function setTimekeepers({ params, body }: Ctx) {
+/** Genera un código de ingreso nuevo para cronometristas (el anterior deja de servir). */
+export async function regenerateTimekeeperCode({ params }: Ctx) {
   const competition = await loadCompetition(params.id);
-  const { teacherIds } = (body ?? {}) as { teacherIds?: unknown };
-  if (!Array.isArray(teacherIds)) throw badRequest('Enviá teacherIds como lista');
-  const unique = [...new Set(teacherIds.map(String))];
-  for (const teacherId of unique) {
-    const teacher = await getItem(keys.teacher(teacherId).PK, keys.teacher(teacherId).SK);
-    if (!teacher) throw unprocessable('Uno de los profesores no existe');
-  }
-  await updateFields(keys.competition(competition.id).PK, 'METADATA', {
-    timekeeperIds: unique,
-    updatedAt: new Date().toISOString(),
-  });
-  return ok({ timekeeperIds: unique });
+  const timekeeperCode = await assignTimekeeperCode(competition);
+  return ok({ timekeeperCode });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -416,12 +417,12 @@ export async function setTeamPosition({ params, body }: Ctx) {
 }
 
 /** Guarda las pasadas de una posta. Usado por organizador y profesor cronometrista. */
-export async function saveLegsForTeam(competitionId: string, teamId: string, body: unknown) {
+export async function saveLegsForTeam(competitionId: string, teamId: string, body: unknown, by: TimekeeperInfo) {
   const competition = await loadCompetition(competitionId);
   const team = await loadTeam(competitionId, teamId);
   resolvePostaEvent(competition, team.eventId);
   const payload = legsPayloadSchema.parse(body);
-  const result = await saveTeamLegs(competition, team, payload);
+  const result = await saveTeamLegs(competition, team, payload, by);
 
   // Al cerrar una posta (finishTimeMs cargado), actualiza el estado de la competencia
   // para que no siga figurando como "Inscripción abierta".
@@ -448,6 +449,6 @@ export async function timekeeperView(competitionId: string) {
       result: view.team.find((r) => r.teamId === team.id) ?? null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const { timekeeperIds: _omit, ...publicCompetitionFields } = competition;
-  return ok({ competition: publicCompetitionFields, teams: teamsWithResults });
+  const locks = await loadActiveLocks(competitionId);
+  return ok({ competition: publicCompetition(competition), teams: teamsWithResults, locks });
 }

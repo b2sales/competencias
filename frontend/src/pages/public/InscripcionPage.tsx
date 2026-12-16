@@ -7,7 +7,7 @@ import { sanitizePosterHtml } from '../../lib/sanitize';
 import { formatDate, typeLabel } from '../../format';
 import { rememberDni, rememberedDni } from '../../session';
 
-interface PublicCompetition extends Omit<Competition, 'timekeeperIds'> {}
+interface PublicCompetition extends Omit<Competition, 'timekeeperCode'> {}
 
 interface FormState {
   dni: string;
