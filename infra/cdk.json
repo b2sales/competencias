@@ -19,6 +19,11 @@
     "domainName": "competencias.b2sales.io",
     "hostedZoneId": "Z087148111ZQIZZIWY83N",
     "hostedZoneName": "b2sales.io",
+    "sesFromEmail": "no-reply@b2sales.io",
+    "sesVerifiedDomain": "b2sales.io",
+    "googleClientId": "765116385082-khkrq7igo739nkkmrsb1dbne46sojt4k.apps.googleusercontent.com",
+    "googleClientSecretName": "competencias/google-oauth-client-secret",
+    "cognitoDomainPrefix": "competencias-b2sales",
     "appName": "competencias-natacion"
   }
 }

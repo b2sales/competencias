@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { computeAge, findAgeCategory, formatSwimTime, type Competition, type Registration } from '@competencias/shared';
 import { api, errorMessage, HttpError } from '../../api';
 import { Alert, Button, Card, Field, Input, Select, Spinner, Textarea } from '../../components/ui';
@@ -261,6 +261,8 @@ export function InscripcionPage() {
         </Card>
       )}
 
+      {step === 'dni' && <CompetitorInvite />}
+
       {step === 'already_registered' && existingReg && (
         <Card title="Ya estás inscripto en esta competencia" className="mt-4">
           <div className="space-y-4 text-sm text-slate-700">
@@ -417,7 +419,25 @@ export function InscripcionPage() {
           </Button>
         </Card>
       )}
+
+      {step === 'done' && confirmation && <CompetitorInvite />}
     </Shell>
+  );
+}
+
+/** Invitación a crear la cuenta de competidor (seguimiento de tiempos, equipos y competencias en vivo). */
+function CompetitorInvite() {
+  return (
+    <div className="mt-4 rounded-xl bg-white p-4 text-sm text-slate-700 ring-1 ring-brand-200">
+      <p className="font-semibold text-navy">¿Querés seguir tu evolución?</p>
+      <p className="mt-1">
+        Creá tu cuenta de competidor para ver tus mejores tiempos, tus equipos, las próximas competencias y cómo
+        venís en vivo el día de la carrera.
+      </p>
+      <Link to="/competidor/ingresar" className="mt-2 inline-block font-medium text-brand-700 underline">
+        Crear mi cuenta o ingresar
+      </Link>
+    </div>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { signIn, signOut } from 'aws-amplify/auth';
 import { Alert, Button, Card, Field, Input } from '../../components/ui';
 import { errorMessage } from '../../api';
@@ -46,8 +46,14 @@ export function LoginPage() {
           <Button type="submit" className="w-full" disabled={loading}>
             {loading ? 'Ingresando…' : 'Ingresar'}
           </Button>
+          <Link
+            to="/competidor/ingresar"
+            className="block rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-center text-sm font-medium text-brand-800 hover:bg-brand-100"
+          >
+            Soy competidor: ingresar o crear mi cuenta
+          </Link>
           <p className="text-center text-xs text-slate-500">
-            Las cuentas las crea el administrador. Si sos cronometrista, ingresá con el código de la competencia desde{' '}
+            Las cuentas de organizador las crea el administrador. Si sos cronometrista, ingresá con el código de la competencia desde{' '}
             <a className="text-brand-700 underline" href="/profesor/ingresar">
               /profesor/ingresar
             </a>

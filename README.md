@@ -88,7 +88,16 @@ aws cognito-idp admin-set-user-password \
   --permanent
 ```
 
-Después entrá a `SiteUrl/admin/login` con ese mail y la clave definitiva.
+Después agregalo al grupo `organizadores`: sin ese grupo la API rechaza las rutas del panel (el mismo pool también tiene las cuentas de competidores, que no pueden administrar):
+
+```bash
+aws cognito-idp admin-add-user-to-group \
+  --user-pool-id POOL_ID \
+  --username organizador@tudominio.com \
+  --group-name organizadores
+```
+
+Después entrá a `SiteUrl/admin/login` con ese mail y la clave definitiva. Si la sesión se abrió antes de agregarlo al grupo, el panel renueva el token solo; si igual no entra, cerrá sesión y volvé a ingresar.
 
 ## 5. Uso del día a día
 
@@ -98,6 +107,21 @@ Después entrá a `SiteUrl/admin/login` con ese mail y la clave definitiva.
 4. **Cronometristas**: en la competencia, pestaña *Cronometristas*, está el código de ingreso (se genera solo al crear la competencia; podés generar uno nuevo). Compartilo con todos los cronometristas que necesites: no hay que cargarlos ni asignarlos.
 5. **Cronometraje**: cada cronometrista entra a `SiteUrl/profesor/ingresar` desde su celular, escribe el código (no distingue mayúsculas) y su nombre y apellido, y elige el equipo que cronometra. Un equipo tiene un solo cronometrista a la vez; si otra persona abre un equipo ocupado, ve el mismo cronómetro en vivo en solo lectura (con opción de *Tomar control*). En la pestaña *Cronometristas* el organizador ve quién cronometra cada equipo y puede liberarlo. Desde el panel también se puede cronometrar con *Cronómetro*.
 6. **Resultados y estadísticas**: cargá los tiempos individuales en *Resultados* y revisá *Estadísticas*.
+
+### Panel del competidor
+
+Cada competidor puede tener su cuenta en `SiteUrl/competidor/ingresar` (también desde el login del panel y desde el formulario de inscripción del QR):
+
+1. **Cuenta**: mail y contraseña (Cognito envía el código de verificación por SES) o **Continuar con Google**.
+2. **Vinculación con el DNI** (`/competidor/vincular`): si el DNI ya está en el padrón, se confirma con la fecha de nacimiento; si es nuevo, se piden los datos y se crea el perfil. Una cuenta por DNI. Hay un tope de 5 intentos fallidos por cuenta cada 15 minutos para que no se pueda adivinar la fecha de nacimiento de otra persona.
+3. **Panel** (`/competidor`): competencias del último año (12 meses corridos) y total, mejores tiempos y su evolución por prueba, pasadas en postas, equipos en los que participó, próximas competencias con botón *Anotarme* (lleva al formulario con el DNI precargado) y edición de WhatsApp, horario de entrenamiento y 50 m libre.
+4. **En vivo**: el día de la competencia el panel muestra su equipo, serie, carril, cuenta regresiva y metros (solo en posta americana, por WebSocket con consulta de respaldo). En pruebas individuales solo avisa que compite hoy.
+
+Configuración (en `infra/cdk.json`, sección `context`):
+
+- `sesFromEmail` y `sesVerifiedDomain`: remitente de los mails de Cognito (el dominio tiene que estar verificado en SES y la cuenta fuera del sandbox).
+- `googleClientId`, `googleClientSecretName` y `cognitoDomainPrefix`: login con Google. El client secret se guarda **fuera del repo**, en Secrets Manager (`aws secretsmanager create-secret --name competencias/google-oauth-client-secret --secret-string ...`). En Google Cloud Console, el cliente OAuth (tipo Web) necesita el origen `SiteUrl` y la URI de redirección `https://<cognitoDomainPrefix>.auth.<region>.amazoncognito.com/oauth2/idpresponse`, y la pantalla de consentimiento publicada con los scopes `openid`, `email` y `profile`.
+- Sin estas claves el stack funciona igual, solo que sin mails por SES ni botón de Google.
 
 ### Postas americanas: programación y gestión en vivo
 
@@ -137,6 +161,7 @@ Para trabajar con el frontend contra el backend desplegado:
 - **Privacidad**: el autocompletado por DNI devuelve nombre, fecha de nacimiento y horario de entrenamiento a quien ingrese un DNI. Es el comportamiento acordado (solo DNI), pero conviene tenerlo presente.
 - **Código de cronometristas**: son las primeras 4 letras o dígitos del nombre de la competencia más un número de 4 dígitos (máximo 8 caracteres, sin distinguir mayúsculas). Solo sirve el día de la competencia y el siguiente. Como el prefijo sale del nombre (que es público), la protección real es el número: se limita a 10 intentos fallidos por IP cada 15 minutos. Si el código se filtra, el organizador genera uno nuevo (las sesiones ya iniciadas siguen vigentes hasta su vencimiento).
 - **Sesión del cronometrista**: JWT con nombre, apellido y competencia; vence al fin del día siguiente a la competencia, así que cubre una jornada de 10 horas. El `sessionId` es estable: sale de un HMAC del nombre y apellido normalizados (sin tildes ni mayúsculas) y la competencia, por lo que quien vuelve a ingresar (o recarga) recupera su equipo. Si el servidor responde 401, el celular conserva lo cargado y muestra un aviso para volver a ingresar sin perder datos.
+- **Un solo pool de Cognito, dos tipos de cuenta**: los organizadores pertenecen al grupo `organizadores`, que la API exige en todas las rutas del panel (se valida en el backend a partir del `cognito:groups` del token, no solo en la pantalla). Los competidores se registran solos, no tienen grupo y solo pueden usar `/api/me/*`. Si se registra un competidor con Google y otro con mail, Cognito los trata como cuentas distintas aunque el mail coincida; cada una se vincula a su DNI (y un DNI solo admite una cuenta).
 - **Sesión del organizador**: los tokens de Cognito duran 12 horas (id y access) y el refresh token los renueva en segundo plano. Si la renovación fallara, el monitor lo nota porque deja de recibir datos y muestra un aviso en pantalla.
 - **Tiempo real**: un WebSocket de API Gateway avisa cambios de series, tablero y reservas. El cliente se conecta con un ticket de un solo uso (30 s) para que el token no viaje en la URL, manda un `ping` cada 5 minutos y se reconecta solo. Si no hay conexión, consulta cada 2,5 s (12 s con el WebSocket activo, solo como respaldo). La precisión del reloj no depende de la latencia de los avisos: se deriva de la hora de largada del servidor y de un desfase de reloj medido contra el servidor (se queda con la muestra de menor latencia y recalibra cada 5 min). Requiere el paquete `@aws-sdk/client-apigatewaymanagementapi`.
 - **Un cronometrista por equipo**: el equipo se reserva con un *lease* de 120 s que el celular renueva cada 10 s y apenas vuelve a la pantalla o recupera la señal (los celulares bloqueados suspenden los temporizadores). Se usa Wake Lock para que la pantalla no se apague. Si el celular se queda sin batería o señal, el equipo se libera solo; quien lo mira en solo lectura también puede tomar el control. Los tiempos guardan quién cronometró (`timedBy` y `timekeepers` del resultado) y se ven en *Resultados y tiempos* y en las estadísticas de equipos.

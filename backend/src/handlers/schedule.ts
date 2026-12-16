@@ -234,7 +234,7 @@ export async function startHeat({ params, body }: Ctx) {
 
   await Promise.all([
     publish(competition.id, { type: 'heat', heatId: heat.id }),
-    publish(competition.id, { type: 'board' }, 'organizer'),
+    publish(competition.id, { type: 'board' }, 'viewers'),
   ]);
   return ok({ heat: { ...heat, status: 'RUNNING', startedAt: now, endedAt: null }, serverNow: now });
 }
@@ -262,7 +262,7 @@ export async function resetHeat({ params }: Ctx) {
   await markHeatPending(competition.id, heat.id);
   await Promise.all([
     publish(competition.id, { type: 'heat', heatId: heat.id }),
-    publish(competition.id, { type: 'board' }, 'organizer'),
+    publish(competition.id, { type: 'board' }, 'viewers'),
   ]);
   return ok({ heat: { ...heat, status: 'PENDING', startedAt: null, endedAt: null } });
 }
@@ -272,6 +272,11 @@ export async function resetHeat({ params }: Ctx) {
 /** Todo lo que necesita la pestaña En vivo y el monitor en una sola respuesta. */
 export async function getLiveBoard({ params }: Ctx) {
   const competition = await loadPostaCompetition(params.id);
+  return ok(await loadLiveBoardPayload(competition));
+}
+
+/** Datos del tablero en vivo de una posta americana (también los usa el panel del competidor). */
+export async function loadLiveBoardPayload(competition: Competition) {
   const now = Date.now();
   const [teams, resultItems, locks] = await Promise.all([
     loadTeams(competition.id),
@@ -300,13 +305,13 @@ export async function getLiveBoard({ params }: Ctx) {
     locks,
     teamAgeCategories: competition.teamAgeCategories,
   });
-  return ok({
+  return {
     serverNow: now,
     competition: publicCompetition(competition),
     laneCount: laneCountOf(competition),
     heats,
     ...data,
-  });
+  };
 }
 
 /** Ticket de un solo uso para que el panel (o el monitor) abra el WebSocket. */

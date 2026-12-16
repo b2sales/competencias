@@ -13,10 +13,22 @@ import { keys, prefixes } from './keys.js';
  * (desarrollo local, pruebas) todo esto es un no-op y los clientes siguen con la consulta periódica.
  */
 
-export type WsRole = 'organizer' | 'timekeeper';
+export type WsRole = 'organizer' | 'timekeeper' | 'competitor';
 
-/** Quiénes reciben el mensaje: todos los conectados o solo organizador y monitor. */
-export type Audience = 'all' | 'organizer';
+/**
+ * Quiénes reciben el mensaje:
+ * - all: organizador y cronometristas (los competidores solo reciben series y tablero, no las reservas de equipos);
+ * - viewers: organizador/monitor y competidores (cambios del tablero);
+ * - organizer: solo organizador y monitor.
+ */
+export type Audience = 'all' | 'viewers' | 'organizer';
+
+/** Pura: decide si una conexión con ese rol recibe el mensaje. */
+export function shouldDeliver(role: string, audience: Audience, type: Outgoing['type']): boolean {
+  if (audience === 'organizer') return role === 'organizer';
+  if (audience === 'viewers') return role === 'organizer' || role === 'competitor';
+  return role !== 'competitor' || type !== 'locks';
+}
 
 export type Outgoing = { type: 'heat'; heatId?: string } | { type: 'board' } | { type: 'locks'; teamId: string };
 
@@ -62,7 +74,7 @@ export async function publish(competitionId: string, message: Outgoing, audience
   if (!endpoint) return;
   try {
     const items = await queryPartition(keys.competitionPrefix(competitionId), prefixes.wsConnection);
-    const targets = items.filter((item) => audience === 'all' || item.role === 'organizer');
+    const targets = items.filter((item) => shouldDeliver(String(item.role), audience, message.type));
     if (targets.length === 0) return;
     const payload = { ...message, serverNow: Date.now() } as RealtimeMessage;
     await Promise.allSettled(

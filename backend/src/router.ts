@@ -1,7 +1,8 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import type { Ctx } from './handlers/context.js';
-import { parseBody, unauthorized, notFound, errorResponse } from './http.js';
+import { parseBody, unauthorized, forbidden, notFound, errorResponse } from './http.js';
 import { verifyTimekeeperToken } from './auth.js';
+import { isOrganizer } from './groups.js';
 import * as competitions from './handlers/competitions.js';
 import * as publicHandlers from './handlers/public.js';
 import * as timekeeperAuth from './handlers/timekeeperAuth.js';
@@ -9,14 +10,16 @@ import * as timekeeper from './handlers/timekeeper.js';
 import * as swimmers from './handlers/swimmers.js';
 import * as schedule from './handlers/schedule.js';
 import * as stats from './handlers/stats.js';
+import * as me from './handlers/me.js';
 
 /**
  * Autenticación por grupo de rutas:
  * - public: sin credenciales (inscripción por QR, ingreso de cronometristas con código).
  * - timekeeper: JWT de sesión del cronometrista (validado aquí).
- * - organizer: JWT de Cognito validado por el authorizer de API Gateway.
+ * - organizer: JWT de Cognito validado por el authorizer de API Gateway y con el grupo `organizadores`.
+ * - competitor: JWT de Cognito de cualquier cuenta registrada (panel del competidor, vinculada a un DNI).
  */
-type Auth = 'public' | 'timekeeper' | 'organizer';
+type Auth = 'public' | 'timekeeper' | 'organizer' | 'competitor';
 type Handler = (ctx: Ctx) => Promise<APIGatewayProxyStructuredResultV2> | APIGatewayProxyStructuredResultV2;
 
 interface Route {
@@ -57,7 +60,15 @@ const routes: Route[] = [
   compile('GET', '/api/timekeeper/competitions/:id/teams/:teamId/heat', 'timekeeper', timekeeper.teacherHeat),
   compile('POST', '/api/timekeeper/competitions/:id/ws-ticket', 'timekeeper', timekeeper.teacherWsTicket),
 
-  // Organizador (Cognito)
+  // Competidor (cuenta de Cognito vinculada a un DNI)
+  compile('GET', '/api/me', 'competitor', me.getMe),
+  compile('POST', '/api/me/link', 'competitor', me.linkAccount),
+  compile('PUT', '/api/me/profile', 'competitor', me.updateMyProfile),
+  compile('GET', '/api/me/dashboard', 'competitor', me.getDashboard),
+  compile('GET', '/api/me/live', 'competitor', me.getLive),
+  compile('POST', '/api/me/competitions/:id/ws-ticket', 'competitor', me.competitorWsTicket),
+
+  // Organizador (Cognito, grupo organizadores)
   compile('GET', '/api/competitions', 'organizer', competitions.listCompetitions),
   compile('POST', '/api/competitions', 'organizer', competitions.createCompetition),
   compile('GET', '/api/competitions/:id', 'organizer', competitions.getCompetition),
@@ -147,9 +158,14 @@ export async function dispatch(event: APIGatewayProxyEventV2): Promise<APIGatewa
     if (route.auth === 'timekeeper') {
       ctx.timekeeper = await verifyTimekeeperToken(event.headers.authorization ?? event.headers.Authorization);
     }
-    if (route.auth === 'organizer') {
+    if (route.auth === 'organizer' || route.auth === 'competitor') {
       const claims = (event.requestContext as any).authorizer?.jwt?.claims;
-      if (!claims) throw unauthorized('Iniciá sesión como organizador');
+      if (!claims) throw unauthorized(route.auth === 'organizer' ? 'Iniciá sesión como organizador' : 'Iniciá sesión');
+      // El pool de Cognito también tiene competidores: el panel de administración exige el grupo `organizadores`.
+      if (route.auth === 'organizer' && !isOrganizer(claims)) {
+        throw forbidden('Esta cuenta no tiene permisos de organizador');
+      }
+      if (route.auth === 'competitor' && !claims.sub) throw unauthorized('Iniciá sesión');
       ctx.claims = claims;
     }
 

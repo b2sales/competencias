@@ -24,10 +24,16 @@ export const keys = {
   /** Ticket de un solo uso para abrir el WebSocket sin dejar el token en la URL. */
   wsTicket: (ticket: string) => ({ PK: `WSTICKET#${ticket}`, SK: 'TICKET' }),
   swimmerProfile: (dni: string) => ({ PK: `SWIMMER#${dni}`, SK: 'PROFILE' }),
+  /** Cuenta de competidor (sub de Cognito) vinculada a un DNI. */
+  account: (sub: string) => ({ PK: `ACCOUNT#${sub}`, SK: 'LINK' }),
+  /** Cuenta que ya tomó ese DNI (garantiza una sola cuenta por DNI). */
+  swimmerAccount: (dni: string) => ({ PK: `SWIMMER#${dni}`, SK: 'ACCOUNT' }),
   /** Búsqueda código de ingreso -> competencia. */
   timekeeperCodeLookup: (code: string) => ({ PK: `TKCODE#${code}`, SK: 'LOOKUP' }),
   /** Intentos fallidos de ingreso por IP (limita la fuerza bruta). */
   loginAttempts: (ip: string) => ({ PK: `TKLOGIN#${ip}`, SK: 'ATTEMPTS' }),
+  /** Intentos fallidos de vincular un DNI por cuenta (evita adivinar fechas de nacimiento). */
+  linkAttempts: (sub: string) => ({ PK: `LINKTRY#${sub}`, SK: 'ATTEMPTS' }),
 };
 
 /** Particiones del índice GSI1. */

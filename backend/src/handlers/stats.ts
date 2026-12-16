@@ -1,13 +1,12 @@
 import {
-  POSTA_AMERICANA_EVENT_ID,
   dniSchema,
-  legTimeSummary,
   type Competition,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
 import { buildResultsView, loadCompetition, loadRegistrations, stripKeys } from '../domain.js';
-import { getItem, queryGsi1 } from '../db.js';
-import { gsi, keys, prefixes } from '../keys.js';
+import { queryGsi1 } from '../db.js';
+import { loadSwimmerHistory } from '../swimmerHistory.js';
+import { gsi, prefixes } from '../keys.js';
 import { notFound, ok } from '../http.js';
 
 /** Podios, distribución por categoría y comparación 50m libre vs. tiempo real de una competencia. */
@@ -70,76 +69,9 @@ export async function swimmersList() {
 /** Historial completo de un nadador: competencias, mejores marcas y pasadas en posta. */
 export async function swimmerDetail({ params }: Ctx) {
   const dni = dniSchema.parse(params.dni);
-  const profileKey = keys.swimmerProfile(dni);
-  const profile = await getItem(profileKey.PK, profileKey.SK);
-  const partition = gsi.swimmerPartition(dni);
-
-  const registrationItems = await queryGsi1(partition, prefixes.gsiRegistration);
-  const individualItems = await queryGsi1(partition, prefixes.gsiResult);
-  if (!profile && registrationItems.length === 0 && individualItems.length === 0) {
-    throw notFound('No hay historial para ese DNI');
-  }
-
-  const history = individualItems
-    .map((item) => ({
-      competitionName: item.competitionName as string,
-      competitionDate: item.competitionDate as string,
-      eventId: item.eventId as string,
-      eventName: item.eventId === POSTA_AMERICANA_EVENT_ID ? 'Posta americana' : (item.eventId as string),
-      status: item.status as string,
-      timeMs: (item.timeMs as number | null) ?? null,
-      ageCategoryName: (item.categorySnapshot?.ageCategoryName as string | null) ?? null,
-    }))
-    .sort((a, b) => a.competitionDate.localeCompare(b.competitionDate));
-
-  const personalBests: Record<string, number> = {};
-  for (const row of history) {
-    if (row.status !== 'OK' || row.timeMs === null) continue;
-    const current = personalBests[row.eventId];
-    if (current === undefined || row.timeMs < current) personalBests[row.eventId] = row.timeMs;
-  }
-
-  // Pasadas en posta: se buscan en los resultados de posta donde participó el nadador.
-  const teamResults = await queryGsi1(gsi.teamResults, prefixes.result);
-  const legs: {
-    competitionName: string;
-    competitionDate: string;
-    teamName: string;
-    legNumber: number;
-    roundNumber: number;
-    distanceMeters: number;
-    timeMs: number;
-  }[] = [];
-  for (const team of teamResults) {
-    const participated = (team.members ?? []).some((m: { dni: string }) => m.dni === dni);
-    if (!participated) continue;
-    for (const leg of team.legs ?? []) {
-      if (leg.swimmerDni !== dni) continue;
-      legs.push({
-        competitionName: team.competitionName,
-        competitionDate: team.competitionDate,
-        teamName: team.teamName,
-        legNumber: leg.legNumber,
-        roundNumber: leg.roundNumber,
-        distanceMeters: leg.distanceMeters,
-        timeMs: leg.timeMs,
-      });
-    }
-  }
-  legs.sort((a, b) => a.competitionDate.localeCompare(b.competitionDate) || a.legNumber - b.legNumber);
-
-  const byDistance: Record<string, { timesMs: number[]; passes: number }> = {};
-  for (const leg of legs) {
-    const key = `${leg.distanceMeters}m`;
-    byDistance[key] = byDistance[key] ?? { timesMs: [], passes: 0 };
-    byDistance[key].timesMs.push(leg.timeMs);
-    byDistance[key].passes += 1;
-  }
-  const legSummaries = Object.entries(byDistance).map(([distance, data]) => ({
-    distance,
-    passes: data.passes,
-    ...(legTimeSummary(data.timesMs) ?? { best: null, worst: null, average: null }),
-  }));
+  const history = await loadSwimmerHistory(dni);
+  if (!history) throw notFound('No hay historial para ese DNI');
+  const profile = history.profile;
 
   return ok({
     profile: profile
@@ -152,23 +84,11 @@ export async function swimmerDetail({ params }: Ctx) {
           time50mFreeMs: profile.time50mFreeMs ?? null,
         }
       : null,
-    registrations: await Promise.all(
-      registrationItems.map(async (item) => {
-        const competitionId = (item.PK as string).replace('COMP#', '');
-        const competitionItem = await getItem(keys.competition(competitionId).PK, 'METADATA');
-        return {
-          competitionId,
-          competitionName: (competitionItem?.name as string) ?? 'Competencia eliminada',
-          competitionDate: (item.GSI1SK as string).split('#')[1] ?? '',
-          individualCategoryName: (item.individualCategoryName as string | null) ?? null,
-          selectedEventIds: (item.selectedEventIds as string[]) ?? [],
-        };
-      }),
-    ),
-    history,
-    personalBests,
-    legs,
-    legSummaries,
+    registrations: history.registrations.map(({ competitionExists: _exists, ...rest }) => rest),
+    history: history.history,
+    personalBests: history.personalBests,
+    legs: history.legs,
+    legSummaries: history.legSummaries,
   });
 }
 

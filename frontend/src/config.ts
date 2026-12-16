@@ -7,6 +7,8 @@ export interface AppConfig {
   apiBaseUrl: string;
   /** URL wss:// de los avisos en tiempo real (si falta, se usa solo la consulta periódica). */
   wsUrl?: string;
+  /** Dominio del Hosted UI de Cognito (habilita "Continuar con Google"). */
+  cognitoDomain?: string;
 }
 
 let config: AppConfig | null = null;
@@ -24,7 +26,21 @@ export async function loadConfig(): Promise<AppConfig> {
       Cognito: {
         userPoolId: config.userPoolId,
         userPoolClientId: config.userPoolClientId,
-        loginWith: { email: true },
+        loginWith: {
+          email: true,
+          ...(config.cognitoDomain
+            ? {
+                oauth: {
+                  domain: config.cognitoDomain,
+                  scopes: ['openid', 'email', 'profile'],
+                  redirectSignIn: [`${window.location.origin}/competidor/ingresar`],
+                  redirectSignOut: [`${window.location.origin}/competidor/ingresar`],
+                  responseType: 'code' as const,
+                  providers: ['Google' as const],
+                },
+              }
+            : {}),
+        },
       },
     },
   });

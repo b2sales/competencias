@@ -26,6 +26,13 @@ export interface CompetenciasStackProps extends cdk.StackProps {
   hostedZoneId?: string;
   /** Nombre de la Hosted Zone en Route 53 (ej. b2sales.io). */
   hostedZoneName?: string;
+  /** Remitente de los mails de Cognito (debe pertenecer a un dominio verificado en SES). */
+  sesFromEmail?: string;
+  sesVerifiedDomain?: string;
+  /** Login con Google: client id, nombre del secreto en Secrets Manager con el client secret y prefijo del dominio de Cognito. */
+  googleClientId?: string;
+  googleClientSecretName?: string;
+  cognitoDomainPrefix?: string;
 }
 
 /**
@@ -65,13 +72,31 @@ export class CompetenciasStack extends cdk.Stack {
 
     /* ------------------------------ Cognito ----------------------------- */
 
-    // Organizadores: cuentas creadas por el administrador (sin registro público).
+    // Un solo pool para dos tipos de cuenta:
+    // - Organizadores: las crea el administrador y pertenecen al grupo `organizadores` (la API lo exige).
+    // - Competidores: se registran solos (mail + contraseña o Google) y se vinculan a su DNI.
     const userPool = new cognito.UserPool(this, 'OrganizersUserPool', {
       userPoolName: 'competencias-natacion-organizadores',
-      selfSignUpEnabled: false,
+      selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      // Códigos de verificación y recuperación de clave por SES (dominio verificado en la cuenta).
+      ...(props.sesFromEmail && props.sesVerifiedDomain
+        ? {
+            email: cognito.UserPoolEmail.withSES({
+              fromEmail: props.sesFromEmail,
+              fromName: 'Piletas Pacífico',
+              sesVerifiedDomain: props.sesVerifiedDomain,
+              sesRegion: this.region,
+            }),
+          }
+        : {}),
+      userVerification: {
+        emailSubject: 'Tu código de verificación · Piletas Pacífico',
+        emailBody: 'Tu código de verificación es {####}',
+        emailStyle: cognito.VerificationEmailStyle.CODE,
+      },
       passwordPolicy: {
         minLength: 10,
         requireLowercase: true,
@@ -82,15 +107,65 @@ export class CompetenciasStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
+    // Grupo de los organizadores: las rutas del panel de administración lo exigen en el token.
+    new cognito.CfnUserPoolGroup(this, 'OrganizersGroup', {
+      userPoolId: userPool.userPoolId,
+      groupName: 'organizadores',
+      description: 'Organizadores de competencias (acceso al panel de administración)',
+    });
+
+    // Login con Google (Hosted UI de Cognito). El secreto vive en Secrets Manager, nunca en el repo.
+    const googleEnabled = Boolean(props.googleClientId && props.googleClientSecretName && props.cognitoDomainPrefix);
+    const googleProvider = googleEnabled
+      ? new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleProvider', {
+          userPool,
+          clientId: props.googleClientId!,
+          clientSecretValue: cdk.SecretValue.secretsManager(props.googleClientSecretName!),
+          scopes: ['openid', 'email', 'profile'],
+          attributeMapping: {
+            email: cognito.ProviderAttribute.GOOGLE_EMAIL,
+            givenName: cognito.ProviderAttribute.GOOGLE_GIVEN_NAME,
+            familyName: cognito.ProviderAttribute.GOOGLE_FAMILY_NAME,
+          },
+        })
+      : undefined;
+    const userPoolDomain = props.cognitoDomainPrefix
+      ? userPool.addDomain('HostedUiDomain', { cognitoDomain: { domainPrefix: props.cognitoDomainPrefix } })
+      : undefined;
+    const cognitoDomainHost = props.cognitoDomainPrefix
+      ? `${props.cognitoDomainPrefix}.auth.${this.region}.amazoncognito.com`
+      : undefined;
+    const competitorUrls = [
+      ...(props.domainName ? [`https://${props.domainName}/competidor/ingresar`] : []),
+      'http://localhost:5173/competidor/ingresar',
+    ];
+
     const userPoolClient = userPool.addClient('WebClient', {
       generateSecret: false,
       preventUserExistenceErrors: true,
       authFlows: { userSrp: true, userPassword: false },
+      ...(googleEnabled
+        ? {
+            oAuth: {
+              flows: { authorizationCodeGrant: true },
+              scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
+              callbackUrls: competitorUrls,
+              logoutUrls: competitorUrls,
+            },
+            supportedIdentityProviders: [
+              cognito.UserPoolClientIdentityProvider.COGNITO,
+              cognito.UserPoolClientIdentityProvider.GOOGLE,
+            ],
+          }
+        : {}),
       // 12 h: una jornada larga de competencia no depende de una renovación del token en el medio.
       accessTokenValidity: cdk.Duration.hours(12),
       idTokenValidity: cdk.Duration.hours(12),
       refreshTokenValidity: cdk.Duration.days(30),
     });
+    // El cliente referencia al proveedor de Google: tiene que existir antes.
+    if (googleProvider) userPoolClient.node.addDependency(googleProvider);
+    void userPoolDomain;
 
     /* ------------------------- Secreto de sesión ------------------------ */
 
@@ -323,6 +398,8 @@ export class CompetenciasStack extends cdk.Stack {
           userPoolClientId: userPoolClient.userPoolClientId,
           apiBaseUrl: '/api',
           wsUrl: webSocketStage.url,
+          // Hosted UI de Cognito para "Continuar con Google" (vacío si no está configurado).
+          ...(googleEnabled && cognitoDomainHost ? { cognitoDomain: cognitoDomainHost } : {}),
         }),
       ],
       destinationBucket: siteBucket,

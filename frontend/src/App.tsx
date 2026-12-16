@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { getCurrentUser } from 'aws-amplify/auth';
+import { currentAccountKind, type AccountKind } from './auth';
 import { getTeacherSession } from './session';
 import { Spinner } from './components/ui';
 import { AdminLayout } from './pages/admin/AdminLayout';
@@ -15,20 +15,45 @@ import { StopwatchPage } from './pages/timekeeper/StopwatchPage';
 import { InscripcionPage } from './pages/public/InscripcionPage';
 import { TeacherLoginPage } from './pages/timekeeper/TeacherLoginPage';
 import { TeacherHomePage } from './pages/timekeeper/TeacherHomePage';
+import { CompetitorLoginPage } from './pages/competitor/CompetitorLoginPage';
+import { CompetitorLinkPage } from './pages/competitor/CompetitorLinkPage';
+import { CompetitorHomePage } from './pages/competitor/CompetitorHomePage';
 
-/** Protege las rutas del organizador con la sesión de Cognito. */
+/** Protege las rutas del organizador: sesión de Cognito con el grupo `organizadores`. */
 function RequireOrganizer({ children }: { children: ReactNode }) {
   const location = useLocation();
-  const [state, setState] = useState<'checking' | 'ok' | 'no'>('checking');
+  const [kind, setKind] = useState<AccountKind | 'checking'>('checking');
 
   useEffect(() => {
-    getCurrentUser()
-      .then(() => setState('ok'))
-      .catch(() => setState('no'));
+    let active = true;
+    currentAccountKind({ refreshIfNoGroup: true }).then((value) => active && setKind(value));
+    return () => {
+      active = false;
+    };
   }, [location.pathname]);
 
-  if (state === 'checking') return <Spinner label="Verificando sesión…" />;
-  if (state === 'no') return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
+  if (kind === 'checking') return <Spinner label="Verificando sesión…" />;
+  if (kind === 'none') return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
+  // Cuenta de competidor: no entra al panel de administración, va a su propio panel.
+  if (kind === 'competitor') return <Navigate to="/competidor" replace />;
+  return <>{children}</>;
+}
+
+/** Protege el panel del competidor: cualquier cuenta con sesión (la vinculación al DNI se resuelve adentro). */
+function RequireCompetitor({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const [kind, setKind] = useState<AccountKind | 'checking'>('checking');
+
+  useEffect(() => {
+    let active = true;
+    currentAccountKind().then((value) => active && setKind(value));
+    return () => {
+      active = false;
+    };
+  }, [location.pathname]);
+
+  if (kind === 'checking') return <Spinner label="Verificando sesión…" />;
+  if (kind === 'none') return <Navigate to="/competidor/ingresar" replace state={{ from: location.pathname }} />;
   return <>{children}</>;
 }
 
@@ -43,6 +68,25 @@ export default function App() {
     <Routes>
       {/* Inscripción pública desde el QR */}
       <Route path="/inscripcion/:id" element={<InscripcionPage />} />
+
+      {/* Competidor: cuenta propia vinculada a su DNI */}
+      <Route path="/competidor/ingresar" element={<CompetitorLoginPage />} />
+      <Route
+        path="/competidor/vincular"
+        element={
+          <RequireCompetitor>
+            <CompetitorLinkPage />
+          </RequireCompetitor>
+        }
+      />
+      <Route
+        path="/competidor"
+        element={
+          <RequireCompetitor>
+            <CompetitorHomePage />
+          </RequireCompetitor>
+        }
+      />
 
       {/* Organizador */}
       <Route path="/admin/login" element={<LoginPage />} />

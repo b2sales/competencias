@@ -439,7 +439,7 @@ export async function saveLegsForTeam(competitionId: string, teamId: string, bod
   }
 
   // Avisa al panel y al monitor que cambiaron las pasadas (metros, ranking).
-  await publish(competitionId, { type: 'board' }, 'organizer');
+  await publish(competitionId, { type: 'board' }, 'viewers');
   return ok({ result });
 }
 

@@ -6,7 +6,7 @@ import { applyCompetitionRules, loadCompetition, stripKeys } from '../domain.js'
 import { saveSwimmerProfile } from '../swimmerProfile.js';
 import { conflict, notFound, ok } from '../http.js';
 
-interface SwimmerView {
+export interface SwimmerView {
   dni: string;
   firstName: string;
   lastName: string;
@@ -65,7 +65,15 @@ export async function createSwimmer({ body }: Ctx) {
 
 /** Edición de un nadador del padrón. El DNI de la ruta manda sobre el del body. */
 export async function updateSwimmer({ params, body }: Ctx) {
-  const k = keys.swimmerProfile(params.dni);
+  return ok({ swimmer: await updateSwimmerProfile(params.dni, (body ?? {}) as Record<string, unknown>) });
+}
+
+/**
+ * Actualiza el perfil de un nadador con los campos de `patch` y lo propaga a sus inscripciones.
+ * Lo usan el organizador (cualquier campo) y el competidor (solo contacto, horario y 50 m libre).
+ */
+export async function updateSwimmerProfile(dni: string, patch: Record<string, unknown>): Promise<SwimmerView> {
+  const k = keys.swimmerProfile(dni);
   const existing = await getItem(k.PK, k.SK);
   if (!existing) throw notFound('No existe un nadador con ese DNI');
 
@@ -77,8 +85,8 @@ export async function updateSwimmer({ params, body }: Ctx) {
     whatsapp: existing.whatsapp ?? '',
     trainingSchedule: existing.trainingSchedule ?? '',
     time50mFreeTime: existing.time50mFreeMs ? formatSwimTime(existing.time50mFreeMs) : '',
-    ...((body ?? {}) as Record<string, unknown>),
-    dni: params.dni,
+    ...patch,
+    dni,
   };
   const input = swimmerProfileInputSchema.parse(merged);
   const data = toProfileData(input);
@@ -86,7 +94,7 @@ export async function updateSwimmer({ params, body }: Ctx) {
 
   // Propaga los cambios a todas las inscripciones existentes de este nadador
   // para que sea indistinto editarlo desde Nadadores o desde una competencia.
-  const regItems = await queryGsi1(gsi.swimmerPartition(params.dni), 'REG#');
+  const regItems = await queryGsi1(gsi.swimmerPartition(dni), 'REG#');
   const now = new Date().toISOString();
   const affectedCompIds = new Set<string>();
   for (const reg of regItems) {
@@ -113,10 +121,10 @@ export async function updateSwimmer({ params, body }: Ctx) {
     }
   }
 
-  return ok({ swimmer: await readSwimmer(params.dni) });
+  return readSwimmer(dni);
 }
 
-async function readSwimmer(dni: string): Promise<SwimmerView> {
+export async function readSwimmer(dni: string): Promise<SwimmerView> {
   const k = keys.swimmerProfile(dni);
   const item = await getItem(k.PK, k.SK);
   if (!item) throw notFound('No existe un nadador con ese DNI');

@@ -13,6 +13,11 @@ new CompetenciasStack(app, 'CompetenciasNatacionStack', {
   domainName,
   hostedZoneId,
   hostedZoneName,
+  sesFromEmail: app.node.tryGetContext('sesFromEmail') as string | undefined,
+  sesVerifiedDomain: app.node.tryGetContext('sesVerifiedDomain') as string | undefined,
+  googleClientId: app.node.tryGetContext('googleClientId') as string | undefined,
+  googleClientSecretName: app.node.tryGetContext('googleClientSecretName') as string | undefined,
+  cognitoDomainPrefix: app.node.tryGetContext('cognitoDomainPrefix') as string | undefined,
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION ?? process.env.AWS_REGION ?? 'us-east-1',

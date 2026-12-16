@@ -11,7 +11,7 @@ const MAX_RETRY_MS = 30_000;
 export const POLL_CONNECTED_MS = 12_000;
 export const POLL_DISCONNECTED_MS = 2_500;
 
-export type RealtimeRole = 'organizer' | 'timekeeper';
+export type RealtimeRole = 'organizer' | 'timekeeper' | 'competitor';
 
 interface Options {
   competitionId: string;
@@ -48,7 +48,9 @@ export function useRealtime({ competitionId, role, onMessage, onConnected, enabl
     const ticketPath =
       role === 'organizer'
         ? `/api/competitions/${competitionId}/ws-ticket`
-        : `/api/timekeeper/competitions/${competitionId}/ws-ticket`;
+        : role === 'competitor'
+          ? `/api/me/competitions/${competitionId}/ws-ticket`
+          : `/api/timekeeper/competitions/${competitionId}/ws-ticket`;
 
     let closed = false;
     let socket: WebSocket | null = null;

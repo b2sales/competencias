@@ -8,3 +8,4 @@ export * from './schemas.js';
 export * from './windows.js';
 export * from './timekeeperCode.js';
 export * from './heats.js';
+export * from './competitor.js';
