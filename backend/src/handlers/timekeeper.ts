@@ -17,6 +17,7 @@ import {
   claimTeam,
   ensureLockOwner,
   forceReleaseTeam,
+  releaseAllOfSession,
   holderView,
   loadActiveLocks,
   loadLock,
@@ -25,13 +26,30 @@ import {
 import { isLockActive, liveAgeMs } from '../lockLogic.js';
 import { loadHeats } from '../heats.js';
 import { issueTicket, publish } from '../realtime.js';
+import {
+  assertApproved,
+  decideApproval,
+  getApprovalStatus,
+  listTimekeeperRequests,
+} from '../timekeeperApproval.js';
 
 /**
  * Control de acceso del cronometrista:
  * - el token es de esta competencia,
- * - estamos dentro de la ventana (día de la competencia + día siguiente).
+ * - estamos dentro de la ventana (día de la competencia + día siguiente),
+ * - el organizador aprobó a esta persona (el código solo sirve para pedir ingreso).
  */
 export async function assertTimekeeperAccess(
+  competitionId: string,
+  session: TimekeeperSession,
+): Promise<Competition> {
+  const competition = await assertTimekeeperSession(competitionId, session);
+  await assertApproved(competition.id, session);
+  return competition;
+}
+
+/** Igual que `assertTimekeeperAccess` pero sin exigir la aprobación (para consultar el estado de la solicitud). */
+async function assertTimekeeperSession(
   competitionId: string,
   session: TimekeeperSession,
 ): Promise<Competition> {
@@ -50,6 +68,13 @@ function timekeeperInfo(session: TimekeeperSession): TimekeeperInfo {
 }
 
 /* ----------------------------- Cronometrista ---------------------------- */
+
+/** Estado de la solicitud de ingreso: el celular espera acá hasta que el organizador apruebe. */
+export async function teacherApproval({ params, timekeeper }: Ctx) {
+  const competition = await assertTimekeeperSession(params.id, timekeeper!);
+  const status = await getApprovalStatus(competition.id, timekeeper!);
+  return ok({ status });
+}
 
 export async function teacherView({ params, timekeeper }: Ctx) {
   await assertTimekeeperAccess(params.id, timekeeper!);
@@ -206,4 +231,27 @@ export async function organizerSetOrder({ params, body }: Ctx) {
 
 export function organizerSaveLegs({ params, body, claims }: Ctx) {
   return saveLegsForTeam(params.id, params.teamId, body, organizerInfo(claims));
+}
+
+/* ------------------------ Aprobación de cronometristas ------------------------ */
+
+export async function organizerTimekeeperRequests({ params }: Ctx) {
+  await loadCompetition(params.id);
+  return ok({ requests: await listTimekeeperRequests(params.id) });
+}
+
+/** Aprueba a un cronometrista para que pueda reservar equipos y cargar tiempos. */
+export async function organizerApproveTimekeeper({ params }: Ctx) {
+  await loadCompetition(params.id);
+  await decideApproval(params.id, params.sessionId, 'APPROVED');
+  return ok({ requests: await listTimekeeperRequests(params.id) });
+}
+
+/** Quita el acceso (o rechaza la solicitud) y libera los equipos que tenía reservados. */
+export async function organizerRevokeTimekeeper({ params }: Ctx) {
+  await loadCompetition(params.id);
+  await decideApproval(params.id, params.sessionId, 'REVOKED');
+  const released = await releaseAllOfSession(params.id, params.sessionId);
+  await Promise.all(released.map((teamId) => publish(params.id, { type: 'locks', teamId })));
+  return ok({ requests: await listTimekeeperRequests(params.id) });
 }

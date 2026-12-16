@@ -28,6 +28,28 @@ export function isLockActive(lock: TeamLock | null | undefined, now: number): lo
   return Boolean(lock) && (lock as TeamLock).expiresAt > now;
 }
 
+/** Sin latidos por este tiempo, el titular se considera inactivo y otra persona puede tomar el control con `force`. */
+export const HOLDER_STALE_MS = 30_000;
+
+/** Cuánto hace (ms) que el titular mandó su último latido (la reserva se renueva con cada uno). */
+export function lastBeatAgeMs(lock: Pick<TeamLock, 'expiresAt'>, now: number): number {
+  return Math.max(0, now - (lock.expiresAt - LOCK_LEASE_MS));
+}
+
+/**
+ * `force` solo tiene efecto si el titular dejó de mandar latidos hace un rato: así un cronometrista
+ * no le pisa el equipo a alguien que está cronometrando activamente. El organizador libera por su cuenta.
+ */
+export function effectiveForce(
+  current: TeamLock | null | undefined,
+  now: number,
+  force: boolean | undefined,
+): boolean {
+  if (!force || !current) return false;
+  if (!isLockActive(current, now)) return true;
+  return lastBeatAgeMs(current, now) > HOLDER_STALE_MS;
+}
+
 export type ClaimAction = 'acquire' | 'renew' | 'busy';
 
 /**

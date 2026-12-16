@@ -58,7 +58,7 @@ export interface Competition {
   events: CompetitionEvent[];
   /** Cantidad de carriles de la pileta para armar series (solo posta americana; por defecto 5). */
   laneCount?: number;
-  /** Código de ingreso de cronometristas (ej. POST4821). Solo lo ve el organizador. */
+  /** Código de ingreso de cronometristas (ej. POST482150). Solo lo ve el organizador. */
   timekeeperCode?: string;
   createdAt: string;
   updatedAt: string;
@@ -75,6 +75,19 @@ export interface TimekeeperInfo {
   sessionId?: string;
   /** Mail del organizador, si fue él quien cronometró desde el panel. */
   organizerEmail?: string;
+}
+
+/** Estado de la aprobación de un cronometrista: sin aprobación del organizador no puede cronometrar. */
+export type TimekeeperApprovalStatus = 'PENDING' | 'APPROVED' | 'REVOKED';
+
+/** Cronometrista que ingresó con el código y espera (o ya tiene) la aprobación del organizador. */
+export interface TimekeeperRequest {
+  sessionId: string;
+  firstName: string;
+  lastName: string;
+  status: TimekeeperApprovalStatus;
+  requestedAt: string;
+  decidedAt?: string;
 }
 
 /**
@@ -265,4 +278,10 @@ export interface LiveBoard {
   ranking: LiveBoardRankingGroup[];
   /** Hay series sin terminar: el ranking es parcial. */
   partial: boolean;
+}
+
+/** Tablero para el público (sin login): igual al del organizador pero sin quién cronometra cada equipo. */
+export interface PublicLiveBoard extends LiveBoard {
+  /** Antes, durante o después del día de la competencia (hora argentina). */
+  phase: 'before' | 'live' | 'after';
 }

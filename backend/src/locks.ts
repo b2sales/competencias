@@ -7,6 +7,7 @@ import {
   EMPTY_LIVE,
   LOCK_LEASE_MS,
   decideClaim,
+  effectiveForce,
   isLockActive,
   liveAgeMs,
   type TeamLock,
@@ -82,7 +83,8 @@ export async function claimTeam(
   const now = options.now ?? Date.now();
   const k = keys.teamLock(compId, teamId);
   const current = await loadLock(compId, teamId);
-  const action = decideClaim(current, session.sessionId, now, options.force);
+  const force = effectiveForce(current, now, options.force);
+  const action = decideClaim(current, session.sessionId, now, force);
   if (action === 'busy') {
     return { mode: 'readonly', holder: holderView(current!), serverNow: now };
   }
@@ -103,7 +105,7 @@ export async function claimTeam(
     liveUpdatedAt,
   };
 
-  if (options.force) {
+  if (force) {
     await putItem(item);
   } else {
     // Dos celulares pidiendo a la vez: la condición asegura que gane uno solo.
@@ -155,6 +157,14 @@ export async function releaseTeam(compId: string, teamId: string, session: Timek
     const k = keys.teamLock(compId, teamId);
     await deleteItem(k.PK, k.SK);
   }
+}
+
+/** Libera todas las reservas de una sesión (cuando el organizador la expulsa). Devuelve los equipos liberados. */
+export async function releaseAllOfSession(compId: string, sessionId: string): Promise<string[]> {
+  const locks = await loadActiveLocks(compId);
+  const mine = locks.filter((lock) => lock.sessionId === sessionId);
+  await Promise.all(mine.map((lock) => forceReleaseTeam(compId, lock.teamId)));
+  return mine.map((lock) => lock.teamId);
 }
 
 /** Liberación forzada por el organizador. */

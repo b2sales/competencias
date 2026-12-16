@@ -18,6 +18,7 @@ import { usePolling, useThrottledCallback, useWakeLock } from '../../../hooks';
 import { POLL_CONNECTED_MS, POLL_DISCONNECTED_MS, useRealtime } from '../../../realtime';
 import { serverClock } from '../../../serverClock';
 import { LaneBoard, type LaneTeamInfo } from '../components/LaneBoard';
+import { LiveShareCard } from '../components/LiveShareCard';
 import { useLaneSaver } from '../components/useLaneSaver';
 
 /** Si el celular no avisó en este tiempo, se marca como "sin señal". */
@@ -199,6 +200,8 @@ export function LiveTab({ competition }: { competition: Competition }) {
           Abrir pantalla del público
         </Button>
       </div>
+
+      <LiveShareCard competitionId={competition.id} competitionName={competition.name} />
 
       {heats.length === 0 && (
         <Alert tone="amber">

@@ -76,6 +76,24 @@ export async function putItemIf(
   }
 }
 
+/**
+ * Suma 1 a un contador y devuelve el valor nuevo. Si el ítem es nuevo le pone `ttl` (epoch en segundos),
+ * así los contadores de límites de uso se borran solos.
+ */
+export async function incrementCounter(PK: string, SK: string, ttl: number): Promise<number> {
+  const result = await client.send(
+    new UpdateCommand({
+      TableName: tableName(),
+      Key: { PK, SK },
+      UpdateExpression: 'ADD #c :one SET #ttl = if_not_exists(#ttl, :ttl)',
+      ExpressionAttributeNames: { '#c': 'count', '#ttl': 'ttl' },
+      ExpressionAttributeValues: { ':one': 1, ':ttl': ttl },
+      ReturnValues: 'UPDATED_NEW',
+    }),
+  );
+  return (result.Attributes?.count as number | undefined) ?? 1;
+}
+
 /** Suma `by` a un campo numérico de forma atómica (lo crea en 0 si no existe). */
 export async function incrementField(PK: string, SK: string, field: string, by = 1): Promise<void> {
   await client.send(

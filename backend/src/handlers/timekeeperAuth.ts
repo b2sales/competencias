@@ -3,6 +3,7 @@ import { type Ctx } from './context.js';
 import { getItem, incrementField, putItem } from '../db.js';
 import { keys } from '../keys.js';
 import { loadCompetition } from '../domain.js';
+import { getApprovalStatus } from '../timekeeperApproval.js';
 import { deriveSessionId, getSessionSecret, issueTimekeeperSession } from '../auth.js';
 import { ApiError, forbidden, ok, tooManyRequests, unauthorized } from '../http.js';
 
@@ -78,10 +79,13 @@ export async function login({ body, sourceIp }: Ctx) {
     lastName: input.lastName,
   };
   const issued = await issueTimekeeperSession(session, competition.date);
+  // El código solo da entrada: la persona queda como solicitud pendiente hasta que el organizador la apruebe.
+  const approval = await getApprovalStatus(competition.id, session, now);
 
   return ok({
     token: issued.token,
     expiresAt: issued.expiresAt,
+    approval,
     timekeeper: { firstName: input.firstName, lastName: input.lastName, sessionId: session.sessionId },
     competition: {
       id: competition.id,

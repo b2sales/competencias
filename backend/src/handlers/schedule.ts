@@ -1,6 +1,7 @@
 import {
   POSTA_AMERICANA_EVENT_ID,
   assignLane,
+  competitionPhase,
   findHeatOfTeam,
   heatLanesSchema,
   heatStartSchema,
@@ -29,7 +30,8 @@ import {
   updatePendingLanes,
 } from '../heats.js';
 import { loadActiveLockMap } from '../locks.js';
-import { buildLiveBoardData, type BoardResult } from '../liveBoard.js';
+import { buildLiveBoardData, stripPrivateBoardData, type BoardResult } from '../liveBoard.js';
+import { rateLimit } from '../rateLimit.js';
 import { issueTicket, publish } from '../realtime.js';
 
 /** Programación y gestión en vivo de series. Solo para postas americanas. */
@@ -315,6 +317,28 @@ export async function loadLiveBoardPayload(competition: Competition) {
 }
 
 /** Ticket de un solo uso para que el panel (o el monitor) abra el WebSocket. */
+/**
+ * Tablero en vivo para el público (sin login): mismo contenido que el del organizador pero sin quién cronometra
+ * cada equipo. Solo posta americana. Incluye `phase` para avisar si todavía no empezó o ya terminó.
+ */
+export async function getPublicLiveBoard({ params }: Ctx) {
+  const competition = await loadPostaCompetition(params.id);
+  const board = stripPrivateBoardData(await loadLiveBoardPayload(competition));
+  return ok({ ...board, phase: competitionPhase(competition.date, board.serverNow) });
+}
+
+/** Cuántos tickets de WebSocket puede pedir una IP por ventana (en una pileta muchos comparten el wifi). */
+export const PUBLIC_TICKETS_PER_WINDOW = 300;
+export const PUBLIC_TICKET_WINDOW_MS = 10 * 60 * 1000;
+
+/** Ticket de un solo uso para que el público abra el WebSocket (recibe solo avisos de series y tablero). */
+export async function publicWsTicket({ params, sourceIp }: Ctx) {
+  const competition = await loadPostaCompetition(params.id);
+  await rateLimit('wsticket', sourceIp ?? 'desconocida', PUBLIC_TICKETS_PER_WINDOW, PUBLIC_TICKET_WINDOW_MS);
+  const issued = await issueTicket({ competitionId: competition.id, role: 'viewer', sessionId: null });
+  return ok(issued);
+}
+
 export async function organizerWsTicket({ params, claims }: Ctx) {
   await loadCompetition(params.id);
   const issued = await issueTicket({

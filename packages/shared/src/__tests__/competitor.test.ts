@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bestTimesByEvent,
   birthDateMatches,
+  competitionPhase,
   countParticipations,
   isWithinLastTwelveMonths,
   lastTwelveMonthsRange,
@@ -122,5 +123,21 @@ describe('competencias de hoy y próximas', () => {
 
   it('ordena las próximas desde hoy, la más cercana primero', () => {
     expect(sortUpcoming(comps, '2026-12-16').map((c) => c.id)).toEqual(['hoy', 'cercana', 'lejana']);
+  });
+});
+
+describe('momento de la competencia', () => {
+  // 15/12/2026 12:00 hora argentina
+  const noon = Date.parse('2026-12-15T12:00:00-03:00');
+
+  it('antes, el mismo día y después', () => {
+    expect(competitionPhase('2026-12-16', noon)).toBe('before');
+    expect(competitionPhase('2026-12-15', noon)).toBe('live');
+    expect(competitionPhase('2026-12-14', noon)).toBe('after');
+  });
+
+  it('usa la fecha de Argentina aunque ya sea el día siguiente en UTC', () => {
+    const lateNight = Date.parse('2026-12-15T23:30:00-03:00');
+    expect(competitionPhase('2026-12-15', lateNight)).toBe('live');
   });
 });

@@ -140,3 +140,11 @@ export function buildLiveBoardData(input: BoardInput): {
 function genderOrder(category: string): number {
   return category === 'MASCULINA' ? 1 : category === 'FEMENINA' ? 2 : category === 'MIXTA' ? 3 : 0;
 }
+
+/**
+ * Quita lo que solo le sirve al organizador (quién cronometra cada equipo) antes de mostrar el tablero al público.
+ * Lógica pura: no modifica el tablero original.
+ */
+export function stripPrivateBoardData<T extends { teams: LiveBoardTeam[] }>(board: T): T {
+  return { ...board, teams: board.teams.map((team) => ({ ...team, timekeeper: null })) };
+}

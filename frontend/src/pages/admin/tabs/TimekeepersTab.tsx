@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { Competition, Team } from '@competencias/shared';
+import type { Competition, Team, TimekeeperRequest } from '@competencias/shared';
 import { api, errorMessage } from '../../../api';
 import { Alert, Badge, Button, Card, Spinner } from '../../../components/ui';
 import { personName, type TeamLockInfo } from '../../timekeeper/types';
@@ -10,6 +10,7 @@ const LOCKS_REFRESH_MS = 10_000;
 export function TimekeepersTab({ competition, onSaved }: { competition: Competition; onSaved: (c: Competition) => void }) {
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [locks, setLocks] = useState<TeamLockInfo[]>([]);
+  const [requests, setRequests] = useState<TimekeeperRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,15 +27,45 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
     }
   }, [competition.id]);
 
+  const loadRequests = useCallback(async () => {
+    try {
+      const data = await api.get<{ requests: TimekeeperRequest[] }>(
+        `/api/competitions/${competition.id}/timekeepers/requests`,
+      );
+      setRequests(data.requests);
+    } catch {
+      // Si falla un refresco se conserva lo último que se mostró.
+    }
+  }, [competition.id]);
+
   useEffect(() => {
     api
       .get<{ teams: Team[] }>(`/api/competitions/${competition.id}/teams`)
       .then((data) => setTeams(data.teams))
       .catch((err) => setError(errorMessage(err)));
     void loadLocks();
-    const timer = setInterval(() => void loadLocks(), LOCKS_REFRESH_MS);
+    void loadRequests();
+    const timer = setInterval(() => {
+      void loadLocks();
+      void loadRequests();
+    }, LOCKS_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [competition.id, loadLocks]);
+  }, [competition.id, loadLocks, loadRequests]);
+
+  async function decide(request: TimekeeperRequest, action: 'approve' | 'revoke') {
+    const name = `${request.firstName} ${request.lastName}`;
+    if (action === 'revoke' && !window.confirm(`¿Quitarle el acceso a ${name}? Se liberan los equipos que tenga reservados.`)) return;
+    setError(null);
+    try {
+      const data = await api.post<{ requests: TimekeeperRequest[] }>(
+        `/api/competitions/${competition.id}/timekeepers/${request.sessionId}/${action}`,
+      );
+      setRequests(data.requests);
+      if (action === 'revoke') await loadLocks();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
 
   async function copy(text: string, done: string) {
     try {
@@ -112,6 +143,7 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
             desde su celular.
           </li>
           <li>Escribe el código (no distingue mayúsculas) y su nombre y apellido. No necesita mail ni cuenta.</li>
+          <li>El código solo da entrada: vos tenés que aprobar a cada persona (más abajo) para que pueda cronometrar.</li>
           <li>
             Elige el equipo (carril) que va a cronometrar. Su nombre queda registrado junto a los tiempos. Si otra persona ya lo cronometra,
             ve lo mismo en solo lectura.
@@ -120,6 +152,37 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
         <p className="mt-3 text-xs text-slate-500">
           El código funciona el día de la competencia y hasta el final del día siguiente. Podés compartirlo con todos los cronometristas que necesites.
         </p>
+      </Card>
+
+      <Card title="Cronometristas">
+        {requests.length === 0 ? (
+          <p className="text-sm text-slate-500">Nadie ingresó todavía con el código. Las solicitudes aparecen acá.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">
+            {requests.map((request) => (
+              <li key={request.sessionId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <p className="font-medium">{personName(request)}</p>
+                  {request.status === 'PENDING' && <Badge tone="amber">Pide ingresar</Badge>}
+                  {request.status === 'APPROVED' && <Badge tone="green">Aprobado</Badge>}
+                  {request.status === 'REVOKED' && <Badge>Sin acceso</Badge>}
+                </div>
+                <div className="flex gap-2">
+                  {request.status !== 'APPROVED' && (
+                    <Button size="sm" onClick={() => decide(request, 'approve')}>
+                      Aprobar
+                    </Button>
+                  )}
+                  {request.status !== 'REVOKED' && (
+                    <Button size="sm" variant="ghost" className="text-rose-700" onClick={() => decide(request, 'revoke')}>
+                      {request.status === 'PENDING' ? 'Rechazar' : 'Quitar acceso'}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
 
       <Card title="Equipos y cronometristas">

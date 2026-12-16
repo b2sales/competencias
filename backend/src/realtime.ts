@@ -13,12 +13,12 @@ import { keys, prefixes } from './keys.js';
  * (desarrollo local, pruebas) todo esto es un no-op y los clientes siguen con la consulta periódica.
  */
 
-export type WsRole = 'organizer' | 'timekeeper' | 'competitor';
+export type WsRole = 'organizer' | 'timekeeper' | 'competitor' | 'viewer';
 
 /**
  * Quiénes reciben el mensaje:
- * - all: organizador y cronometristas (los competidores solo reciben series y tablero, no las reservas de equipos);
- * - viewers: organizador/monitor y competidores (cambios del tablero);
+ * - all: organizador y cronometristas (competidores y público solo reciben series y tablero, no las reservas de equipos);
+ * - viewers: organizador/monitor, competidores y público (cambios del tablero);
  * - organizer: solo organizador y monitor.
  */
 export type Audience = 'all' | 'viewers' | 'organizer';
@@ -26,8 +26,8 @@ export type Audience = 'all' | 'viewers' | 'organizer';
 /** Pura: decide si una conexión con ese rol recibe el mensaje. */
 export function shouldDeliver(role: string, audience: Audience, type: Outgoing['type']): boolean {
   if (audience === 'organizer') return role === 'organizer';
-  if (audience === 'viewers') return role === 'organizer' || role === 'competitor';
-  return role !== 'competitor' || type !== 'locks';
+  if (audience === 'viewers') return role === 'organizer' || role === 'competitor' || role === 'viewer';
+  return (role !== 'competitor' && role !== 'viewer') || type !== 'locks';
 }
 
 export type Outgoing = { type: 'heat'; heatId?: string } | { type: 'board' } | { type: 'locks'; teamId: string };

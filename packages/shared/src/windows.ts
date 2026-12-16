@@ -33,3 +33,12 @@ export function todayART(nowMs: number = Date.now()): string {
   const shifted = new Date(nowMs - 3 * 60 * 60 * 1000);
   return shifted.toISOString().slice(0, 10);
 }
+
+/** Momento de una competencia respecto de hoy (hora argentina): antes, el día mismo o después. */
+export type CompetitionPhase = 'before' | 'live' | 'after';
+
+export function competitionPhase(competitionDate: string, nowMs: number = Date.now()): CompetitionPhase {
+  const today = todayART(nowMs);
+  if (today < competitionDate) return 'before';
+  return today === competitionDate ? 'live' : 'after';
+}

@@ -13,8 +13,10 @@ import { SwimmersPage } from './pages/admin/SwimmersPage';
 import { ScreenPage } from './pages/admin/ScreenPage';
 import { StopwatchPage } from './pages/timekeeper/StopwatchPage';
 import { InscripcionPage } from './pages/public/InscripcionPage';
+import { PublicLivePage } from './pages/public/PublicLivePage';
 import { TeacherLoginPage } from './pages/timekeeper/TeacherLoginPage';
 import { TeacherHomePage } from './pages/timekeeper/TeacherHomePage';
+import { ApprovalGate } from './pages/timekeeper/ApprovalGate';
 import { CompetitorLoginPage } from './pages/competitor/CompetitorLoginPage';
 import { CompetitorLinkPage } from './pages/competitor/CompetitorLinkPage';
 import { CompetitorHomePage } from './pages/competitor/CompetitorHomePage';
@@ -60,7 +62,7 @@ function RequireCompetitor({ children }: { children: ReactNode }) {
 /** Protege las rutas del cronometrista: exige haber ingresado con el código de la competencia. */
 function RequireTeacher({ children }: { children: ReactNode }) {
   if (!getTeacherSession()) return <Navigate to="/profesor/ingresar" replace />;
-  return <>{children}</>;
+  return <ApprovalGate>{children}</ApprovalGate>;
 }
 
 export default function App() {
@@ -68,6 +70,9 @@ export default function App() {
     <Routes>
       {/* Inscripción pública desde el QR */}
       <Route path="/inscripcion/:id" element={<InscripcionPage />} />
+
+      {/* Seguimiento en vivo para el público (sin login) */}
+      <Route path="/en-vivo/:id" element={<PublicLivePage />} />
 
       {/* Competidor: cuenta propia vinculada a su DNI */}
       <Route path="/competidor/ingresar" element={<CompetitorLoginPage />} />

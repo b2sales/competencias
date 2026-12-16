@@ -354,6 +354,11 @@ function TeacherTeamGate({
         const fresh = await api.get<LivePayload>(paths.live!(team.id));
         setFreshTeam({ ...fresh.team, result: fresh.result as ViewTeam['result'] });
       }
+      if (force && response.mode === 'readonly') {
+        setNotice(
+          `${response.holder.firstName} ${response.holder.lastName} sigue cronometrando. Solo se puede tomar el control si su celular dejó de responder; si hace falta, pedile al organizador que libere el equipo.`,
+        );
+      }
       setClaim({ response, receivedAt: Date.now() });
     } catch (err) {
       setClaimError(errorMessage(err));
@@ -375,7 +380,7 @@ function TeacherTeamGate({
 
   function takeControl(holder: string) {
     const confirmed = window.confirm(
-      `${holder} está cronometrando este equipo. Si tomás el control, esa persona queda en solo lectura. ¿Tomar el control?`,
+      `${holder} está cronometrando este equipo. Solo podés tomar el control si su celular dejó de responder (más de 30 segundos sin señal). ¿Intentar tomar el control?`,
     );
     if (!confirmed) return;
     setNotice(null);

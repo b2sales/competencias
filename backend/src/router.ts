@@ -46,9 +46,12 @@ const routes: Route[] = [
   compile('DELETE', '/api/public/competitions/:id/registrations/:dni', 'public', publicHandlers.cancelPublicRegistration),
   compile('GET', '/api/public/swimmers/:dni', 'public', publicHandlers.getSwimmerProfile),
   compile('POST', '/api/public/competitions/:id/registrations', 'public', publicHandlers.registerSwimmer),
+  compile('GET', '/api/public/competitions/:id/live-board', 'public', schedule.getPublicLiveBoard),
+  compile('POST', '/api/public/competitions/:id/ws-ticket', 'public', schedule.publicWsTicket),
   compile('POST', '/api/teacher-auth/login', 'public', timekeeperAuth.login),
 
   // Cronometrista (ingresa con el código de la competencia)
+  compile('GET', '/api/timekeeper/competitions/:id/approval', 'timekeeper', timekeeper.teacherApproval),
   compile('GET', '/api/timekeeper/competitions/:id', 'timekeeper', timekeeper.teacherView),
   compile('GET', '/api/timekeeper/competitions/:id/locks', 'timekeeper', timekeeper.teacherLocks),
   compile('POST', '/api/timekeeper/competitions/:id/teams/:teamId/claim', 'timekeeper', timekeeper.teacherClaim),
@@ -92,6 +95,9 @@ const routes: Route[] = [
 
   compile('GET', '/api/competitions/:id/timekeeper-view', 'organizer', timekeeper.organizerView),
   compile('GET', '/api/competitions/:id/locks', 'organizer', timekeeper.organizerLocks),
+  compile('GET', '/api/competitions/:id/timekeepers/requests', 'organizer', timekeeper.organizerTimekeeperRequests),
+  compile('POST', '/api/competitions/:id/timekeepers/:sessionId/approve', 'organizer', timekeeper.organizerApproveTimekeeper),
+  compile('POST', '/api/competitions/:id/timekeepers/:sessionId/revoke', 'organizer', timekeeper.organizerRevokeTimekeeper),
   compile('DELETE', '/api/competitions/:id/teams/:teamId/lock', 'organizer', timekeeper.organizerReleaseLock),
   compile('PUT', '/api/competitions/:id/teams/:teamId/order', 'organizer', timekeeper.organizerSetOrder),
   compile('PUT', '/api/competitions/:id/teams/:teamId/legs', 'organizer', timekeeper.organizerSaveLegs),

@@ -58,6 +58,10 @@ export function LiveCard({ live, connected }: { live: MeLiveCompetition; connect
   }
 
   const remaining = running ? (heat!.startedAt as number) + live.postaDurationMs - now : null;
+  const liveUrl = `${window.location.origin}/en-vivo/${live.competitionId}${team ? `?equipo=${team.id}` : ''}`;
+  const shareUrl = `https://wa.me/?text=${encodeURIComponent(
+    `Seguí en vivo ${team ? `a ${team.name} en ` : ''}${live.name}: ${liveUrl}`,
+  )}`;
   const heatName = heat ? heat.name || (heat.startTime ? `Serie ${heat.startTime}` : `Serie ${heat.order}`) : null;
 
   return (
@@ -68,6 +72,15 @@ export function LiveCard({ live, connected }: { live: MeLiveCompetition; connect
           Tu equipo: <strong>{team?.name}</strong>
           {team && team.members.length > 0 && <span className="text-slate-500"> · {team.members.join(', ')}</span>}
         </p>
+
+        <a
+          href={shareUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+        >
+          Compartir el seguimiento por WhatsApp
+        </a>
 
         {!heat && (
           <p className="rounded-xl bg-slate-100 p-4 text-sm text-slate-600">

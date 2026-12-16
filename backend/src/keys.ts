@@ -17,6 +17,11 @@ export const keys = {
   teamLock: (compId: string, teamId: string) => ({ PK: `COMP#${compId}`, SK: `LOCK#TEAM#${teamId}` }),
   /** Serie (heat) de una posta americana. */
   heat: (compId: string, heatId: string) => ({ PK: `COMP#${compId}`, SK: `HEAT#${heatId}` }),
+  /** Aprobación del organizador para un cronometrista (por competencia y sesión). */
+  timekeeperApproval: (compId: string, sessionId: string) => ({
+    PK: `COMP#${compId}`,
+    SK: `TKAPPROVAL#${sessionId}`,
+  }),
   /** Conexión WebSocket abierta de un cliente de la competencia. */
   wsConnection: (compId: string, connectionId: string) => ({ PK: `COMP#${compId}`, SK: `WS#${connectionId}` }),
   /** Búsqueda connectionId -> competencia (para limpiar al desconectar). */
@@ -54,6 +59,7 @@ export const prefixes = {
   lock: 'LOCK#TEAM#',
   heat: 'HEAT#',
   wsConnection: 'WS#',
+  timekeeperApproval: 'TKAPPROVAL#',
   gsiRegistration: 'REG#',
   gsiResult: 'RES#',
 };
