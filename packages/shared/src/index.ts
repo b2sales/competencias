@@ -7,3 +7,4 @@ export * from './ranking.js';
 export * from './schemas.js';
 export * from './windows.js';
 export * from './timekeeperCode.js';
+export * from './heats.js';

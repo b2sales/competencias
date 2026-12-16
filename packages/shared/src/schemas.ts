@@ -3,6 +3,7 @@ import { isIsoDate } from './age.js';
 import { parseSwimTime } from './time.js';
 import { formatTeamAgeRange } from './categories.js';
 import { normalizeTimekeeperCode } from './timekeeperCode.js';
+import { MAX_LANES } from './heats.js';
 
 const isoDate = z.string().refine(isIsoDate, 'Fecha inválida (formato AAAA-MM-DD)');
 
@@ -223,6 +224,53 @@ export const liveStateSchema = z.object({
   postaElapsedMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).nullable().default(null),
   legElapsedMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).nullable().default(null),
   closed: z.boolean().default(false),
+});
+
+/* ------------------------- Series (posta americana) ------------------------- */
+
+const heatLaneSchema = z.object({
+  teamId: z.string().min(1).max(60),
+  lane: z.number().int().min(1).max(MAX_LANES).nullable().default(null),
+});
+
+const startTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horario inválido (HH:MM)')
+  .nullable()
+  .optional();
+
+export const heatInputSchema = z.object({
+  id: z.string().min(1).max(60).optional(),
+  name: z.string().trim().max(60).optional(),
+  startTime: startTimeSchema,
+  lanes: z.array(heatLaneSchema).max(MAX_LANES),
+});
+
+/** Reemplaza la cantidad de carriles y las series pendientes. */
+export const scheduleInputSchema = z.object({
+  laneCount: z.number().int().min(1).max(MAX_LANES),
+  heats: z.array(heatInputSchema).max(100),
+});
+
+export type ScheduleInput = z.infer<typeof scheduleInputSchema>;
+
+/** Cambio rápido de carriles de una serie pendiente (sorteo minutos antes de largar). */
+export const heatLanesSchema = z.object({
+  lanes: z.array(heatLaneSchema).min(1).max(MAX_LANES),
+});
+
+/** Pasa un equipo a otra serie pendiente (o lo saca de la programación con `heatId: null`). */
+export const moveTeamSchema = z.object({
+  teamId: z.string().min(1).max(60),
+  heatId: z.string().min(1).max(60).nullable(),
+  lane: z.number().int().min(1).max(MAX_LANES).nullable().optional(),
+});
+
+export const heatStartSchema = z.object({
+  /** Confirma largar aunque ya haya otra serie corriendo. */
+  force: z.boolean().optional(),
+  /** Confirma borrar pasadas ya cargadas de los equipos de la serie antes de largar. */
+  clearResults: z.boolean().optional(),
 });
 
 export const teamPositionSchema = z.object({

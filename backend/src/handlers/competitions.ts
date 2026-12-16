@@ -15,6 +15,7 @@ import {
   type Registration,
   type Team,
   type TeamMember,
+  type TeamSchedule,
   type TimekeeperInfo,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
@@ -44,6 +45,8 @@ import { gsi, keys } from '../keys.js';
 import { conflict, noContent, ok, unprocessable } from '../http.js';
 import { assignTimekeeperCode, removeTimekeeperCode } from '../timekeeperCodes.js';
 import { loadActiveLocks } from '../locks.js';
+import { loadHeats, scheduleByTeam } from '../heats.js';
+import { publish } from '../realtime.js';
 
 /* -------------------------------------------------------------------------- */
 /*                                ABM Competencias                             */
@@ -369,6 +372,7 @@ export async function deleteTeam({ params }: Ctx) {
   const competition = await loadCompetition(params.id);
   const team = await loadTeam(competition.id, params.teamId);
   await deleteTeamWithResult(competition, team);
+  await publish(competition.id, { type: 'heat' });
   return noContent();
 }
 
@@ -434,6 +438,8 @@ export async function saveLegsForTeam(competitionId: string, teamId: string, bod
     await updateFields(k.PK, k.SK, { status: nextStatus, updatedAt: new Date().toISOString() });
   }
 
+  // Avisa al panel y al monitor que cambiaron las pasadas (metros, ranking).
+  await publish(competitionId, { type: 'board' }, 'organizer');
   return ok({ result });
 }
 
@@ -442,11 +448,16 @@ export async function timekeeperView(competitionId: string) {
   const competition = await loadCompetition(competitionId);
   const teams = await loadTeams(competitionId);
   const view = await buildResultsView(competition);
+  const schedules =
+    competition.type === 'POSTA_AMERICANA'
+      ? scheduleByTeam(await loadHeats(competitionId, new Set(teams.map((t) => t.id))))
+      : new Map<string, TeamSchedule>();
   const teamsWithResults = teams
     .map((team) => ({
       ...team,
       members: [...team.members].sort((a, b) => a.order - b.order),
       result: view.team.find((r) => r.teamId === team.id) ?? null,
+      schedule: schedules.get(team.id) ?? null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const locks = await loadActiveLocks(competitionId);

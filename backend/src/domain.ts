@@ -27,6 +27,7 @@ import {
 import { type Item, deleteItem, getItem, putItem, queryPartition, updateFields, deleteKeys } from './db.js';
 import { keys, prefixes } from './keys.js';
 import { mergeTimekeepers } from './lockLogic.js';
+import { removeTeamFromHeats } from './heats.js';
 import { conflict, notFound, unprocessable } from './http.js';
 
 /* -------------------------------------------------------------------------- */
@@ -557,6 +558,8 @@ export async function saveTeamLegs(
     extraMeters: payload.extraMeters,
     distanceMeters,
     timeMs: finishTimeMs,
+    // El cronometrista manda el tiempo final solo al cerrar la posta.
+    closed: payload.finishTimeMs != null,
     categorySnapshot: {
       ageCategoryId: team.ageCategoryId,
       ageCategoryName: team.ageCategoryName,
@@ -630,6 +633,8 @@ export async function deleteTeamWithResult(competition: Competition, team: Team)
   await deleteItem(teamKey.PK, teamKey.SK);
   const resultKey = keys.teamResult(competition.id, team.eventId, team.id);
   await deleteItem(resultKey.PK, resultKey.SK);
+  // Si estaba programado en una serie, deja libre ese lugar.
+  await removeTeamFromHeats(competition.id, team.id);
 }
 
 export async function deleteCompetitionCascade(competitionId: string): Promise<number> {

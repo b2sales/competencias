@@ -56,6 +56,8 @@ export interface Competition {
   postaDurationMinutes: number;
   postaDefaultLegMeters: LegDistance;
   events: CompetitionEvent[];
+  /** Cantidad de carriles de la pileta para armar series (solo posta americana; por defecto 5). */
+  laneCount?: number;
   /** Código de ingreso de cronometristas (ej. POST4821). Solo lo ve el organizador. */
   timekeeperCode?: string;
   createdAt: string;
@@ -164,6 +166,8 @@ export interface TeamResult {
   categorySnapshot: CategorySnapshot;
   /** Puesto oficial cargado manualmente por el organizador (ej. torneos interclubes). */
   manualPosition?: number | null;
+  /** La posta fue cerrada por el cronometrista (se cargó el tiempo final). */
+  closed?: boolean;
   /** Quien cargó por última vez los tiempos del equipo. */
   timedBy?: TimekeeperInfo | null;
   /** Todas las personas que cronometraron este equipo (sin repetir). */
@@ -176,4 +180,89 @@ export interface CategorySnapshot {
   ageCategoryId: string | null;
   ageCategoryName: string | null;
   genderCategory: string;
+}
+
+/* ------------------------- Series (heats) y en vivo ------------------------- */
+
+export type HeatStatus = 'PENDING' | 'RUNNING' | 'FINISHED';
+
+/** Equipo de una serie con su carril (null = carril todavía sin sortear). */
+export interface HeatLane {
+  teamId: string;
+  lane: number | null;
+}
+
+/** Serie de una posta americana: equipos que largan juntos. */
+export interface Heat {
+  id: string;
+  order: number;
+  /** Horario previsto HH:MM (informativo). */
+  startTime: string | null;
+  name?: string;
+  lanes: HeatLane[];
+  status: HeatStatus;
+  /** Largada en hora del servidor (ms epoch). */
+  startedAt: number | null;
+  endedAt: number | null;
+}
+
+/** Dónde corre un equipo (lo ve su cronometrista). */
+export interface TeamSchedule {
+  heatId: string;
+  order: number;
+  lane: number | null;
+  startTime: string | null;
+  name?: string;
+  status: HeatStatus;
+}
+
+export interface LiveBoardTimekeeper {
+  firstName: string;
+  lastName: string;
+  /** Hace cuánto (ms) que el celular avisó que sigue activo. */
+  lastBeatAgeMs: number;
+}
+
+export interface LiveBoardTeam {
+  teamId: string;
+  name: string;
+  ageCategoryName: string | null;
+  genderCategory: TeamGenderCategory;
+  heatId: string | null;
+  lane: number | null;
+  distanceMeters: number;
+  legsCount: number;
+  /** Nadador que está en el agua o sale ahora. */
+  currentSwimmer: string | null;
+  lastLeg: { swimmerName: string; timeMs: number } | null;
+  /** La posta ya está cerrada. */
+  closed: boolean;
+  timekeeper: LiveBoardTimekeeper | null;
+  /** Puesto parcial dentro de su categoría. */
+  position: number | null;
+}
+
+export interface LiveBoardRankingGroup {
+  key: string;
+  label: string;
+  teams: { teamId: string; name: string; distanceMeters: number; position: number; closed: boolean }[];
+}
+
+/** Aviso en tiempo real por WebSocket: solo dice qué cambió, el cliente vuelve a pedir los datos. */
+export type RealtimeMessage =
+  | { type: 'heat'; serverNow: number; heatId?: string }
+  | { type: 'board'; serverNow: number }
+  | { type: 'locks'; serverNow: number; teamId: string }
+  | { type: 'pong'; serverNow: number };
+
+/** Todo lo que necesitan la pestaña En vivo y el monitor, en una sola respuesta. */
+export interface LiveBoard {
+  serverNow: number;
+  competition: PublicCompetition;
+  laneCount: number;
+  heats: Heat[];
+  teams: LiveBoardTeam[];
+  ranking: LiveBoardRankingGroup[];
+  /** Hay series sin terminar: el ranking es parcial. */
+  partial: boolean;
 }

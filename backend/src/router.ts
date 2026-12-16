@@ -7,6 +7,7 @@ import * as publicHandlers from './handlers/public.js';
 import * as timekeeperAuth from './handlers/timekeeperAuth.js';
 import * as timekeeper from './handlers/timekeeper.js';
 import * as swimmers from './handlers/swimmers.js';
+import * as schedule from './handlers/schedule.js';
 import * as stats from './handlers/stats.js';
 
 /**
@@ -53,6 +54,8 @@ const routes: Route[] = [
   compile('GET', '/api/timekeeper/competitions/:id/teams/:teamId/live', 'timekeeper', timekeeper.teacherLive),
   compile('PUT', '/api/timekeeper/competitions/:id/teams/:teamId/order', 'timekeeper', timekeeper.teacherSetOrder),
   compile('PUT', '/api/timekeeper/competitions/:id/teams/:teamId/legs', 'timekeeper', timekeeper.teacherSaveLegs),
+  compile('GET', '/api/timekeeper/competitions/:id/teams/:teamId/heat', 'timekeeper', timekeeper.teacherHeat),
+  compile('POST', '/api/timekeeper/competitions/:id/ws-ticket', 'timekeeper', timekeeper.teacherWsTicket),
 
   // Organizador (Cognito)
   compile('GET', '/api/competitions', 'organizer', competitions.listCompetitions),
@@ -81,6 +84,17 @@ const routes: Route[] = [
   compile('DELETE', '/api/competitions/:id/teams/:teamId/lock', 'organizer', timekeeper.organizerReleaseLock),
   compile('PUT', '/api/competitions/:id/teams/:teamId/order', 'organizer', timekeeper.organizerSetOrder),
   compile('PUT', '/api/competitions/:id/teams/:teamId/legs', 'organizer', timekeeper.organizerSaveLegs),
+
+  // Programación y gestión en vivo (solo posta americana)
+  compile('GET', '/api/competitions/:id/schedule', 'organizer', schedule.getSchedule),
+  compile('PUT', '/api/competitions/:id/schedule', 'organizer', schedule.putSchedule),
+  compile('POST', '/api/competitions/:id/schedule/move', 'organizer', schedule.moveTeam),
+  compile('PUT', '/api/competitions/:id/heats/:heatId/lanes', 'organizer', schedule.setHeatLanes),
+  compile('POST', '/api/competitions/:id/heats/:heatId/start', 'organizer', schedule.startHeat),
+  compile('POST', '/api/competitions/:id/heats/:heatId/end', 'organizer', schedule.endHeat),
+  compile('POST', '/api/competitions/:id/heats/:heatId/reset', 'organizer', schedule.resetHeat),
+  compile('GET', '/api/competitions/:id/live-board', 'organizer', schedule.getLiveBoard),
+  compile('POST', '/api/competitions/:id/ws-ticket', 'organizer', schedule.organizerWsTicket),
 
   compile('GET', '/api/stats/competitions/:id', 'organizer', stats.competitionStats),
   compile('GET', '/api/stats/swimmers', 'organizer', stats.swimmersList),

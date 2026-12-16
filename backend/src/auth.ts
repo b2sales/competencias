@@ -1,4 +1,5 @@
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { createHmac } from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { endOfDayAfterCompetition } from '@competencias/shared';
 import { unauthorized } from './http.js';
@@ -6,7 +7,7 @@ import { unauthorized } from './http.js';
 /**
  * Autenticación de cronometristas sin cuenta: ingresan con el código de la competencia y su nombre.
  * - Sesión JWT firmada con la clave guardada en Secrets Manager.
- * - Cada ingreso genera un `sessionId` nuevo: identifica a la persona en el celular que usa.
+ * - El `sessionId` se deriva de la competencia y el nombre: identifica a la persona aunque reingrese.
  * Los organizadores usan Cognito; su JWT llega validado por API Gateway.
  */
 
@@ -33,6 +34,25 @@ export interface TimekeeperSession {
   competitionId: string;
   firstName: string;
   lastName: string;
+}
+
+function normalizePersonName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Identidad estable de un cronometrista: sale de la competencia y su nombre y apellido (HMAC con el secreto).
+ * Si tiene que volver a ingresar (cache borrado, otro celular) recupera su propio equipo reservado
+ * y en el registro de quién cronometró no aparece duplicado.
+ */
+export function deriveSessionId(secret: string, competitionId: string, firstName: string, lastName: string): string {
+  const input = `${competitionId}|${normalizePersonName(firstName)}|${normalizePersonName(lastName)}`;
+  return createHmac('sha256', secret).update(input).digest('hex').slice(0, 32);
 }
 
 /** La sesión vence al fin del día siguiente a la competencia. */

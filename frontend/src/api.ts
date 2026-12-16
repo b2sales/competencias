@@ -1,5 +1,6 @@
 import { fetchAuthSession } from 'aws-amplify/auth';
-import { getTeacherSession } from './session';
+import { getTeacherSession, markTeacherSessionInvalid } from './session';
+import { serverClock } from './serverClock';
 
 export class HttpError extends Error {
   constructor(
@@ -41,6 +42,7 @@ export async function request<T = any>(
   const auth = await authorizationHeader(path);
   if (auth) headers.authorization = auth;
 
+  const sentAt = Date.now();
   const response = await fetch(path, {
     method: options.method ?? 'GET',
     headers,
@@ -52,11 +54,17 @@ export async function request<T = any>(
   if (response.status === 204) return undefined as T;
 
   const text = await response.text();
+  const receivedAt = Date.now();
   const data = text ? safeJson(text) : {};
   if (!response.ok) {
     const message = (data as { message?: string }).message ?? `Error ${response.status}`;
+    // Sesión del cronometrista inválida: se avisa en pantalla sin borrar los tiempos guardados en el celular.
+    if (response.status === 401 && path.startsWith('/api/timekeeper')) markTeacherSessionInvalid();
     throw new HttpError(response.status, message);
   }
+  // Cada respuesta con la hora del servidor calibra el reloj compartido (largadas de series).
+  const serverNow = (data as { serverNow?: unknown }).serverNow;
+  if (typeof serverNow === 'number') serverClock.sample(serverNow, sentAt, receivedAt);
   return data as T;
 }
 

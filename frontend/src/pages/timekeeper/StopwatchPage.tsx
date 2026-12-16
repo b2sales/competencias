@@ -5,6 +5,7 @@ import {
   formatSwimTime,
   parseSwimTime,
   roundForLeg,
+  scheduledClock,
   swimmerForLeg,
   totalDistance,
   type LegDistance,
@@ -14,18 +15,26 @@ import {
 } from '@competencias/shared';
 import { HttpError, api, errorMessage } from '../../api';
 import { Alert, Button, Card, Field, Input, Select, Spinner } from '../../components/ui';
+import { SessionBanner } from '../../components/SessionBanner';
 import { formatMeters } from '../../format';
+import { usePolling, useThrottledCallback, useWakeLock } from '../../hooks';
+import { POLL_CONNECTED_MS, useRealtime } from '../../realtime';
+import { serverClock } from '../../serverClock';
 import {
   personName,
+  scheduleLabel,
   type ClaimResponse,
+  type HeatPayload,
   type LivePayload,
   type TeamLockInfo,
   type ViewPayload,
   type ViewTeam,
 } from './types';
 
-/** Cada cuánto el celular que cronometra avisa que sigue activo (la reserva dura 60 s). */
+/** Cada cuánto el celular que cronometra avisa que sigue activo (la reserva dura 2 minutos). */
 const HEARTBEAT_MS = 10_000;
+/** Cada cuánto consulta si largó la serie (respaldo cuando no hay WebSocket). */
+const HEAT_POLL_MS = 3_000;
 /** Cada cuánto se actualiza la vista de solo lectura. */
 const LIVE_POLL_MS = 2_000;
 /** Cada cuánto se refrescan los equipos ocupados en el selector. */
@@ -57,11 +66,19 @@ interface LocalState {
   /** Duración total de la posta en ms, fijada al cerrarla. */
   finishTimeMs: number | null;
   pendingSync: boolean;
+  /** Largada (hora del servidor) de la serie a la que pertenece este estado. Si cambia, el estado local ya no sirve. */
+  heatStartedAt?: number | null;
+}
+
+/** Serie programada que ya largó: el reloj sale de `startedAt` (hora del servidor) y no de un botón. */
+interface ScheduleInfo {
+  startedAt: number;
 }
 
 interface Paths {
   view: string;
   locks: string;
+  heat?: (teamId: string) => string;
   order: (teamId: string) => string;
   legs: (teamId: string) => string;
   /** Solo cronometristas con código: reserva del equipo y vista en vivo. */
@@ -157,6 +174,7 @@ export function StopwatchPage({ mode }: Props) {
         heartbeat: (teamId: string) => `${base}/teams/${teamId}/heartbeat`,
         release: (teamId: string) => `${base}/teams/${teamId}/release`,
         live: (teamId: string) => `${base}/teams/${teamId}/live`,
+        heat: (teamId: string) => `${base}/teams/${teamId}/heat`,
       };
     }
     const base = `/api/competitions/${id}`;
@@ -247,6 +265,7 @@ export function StopwatchPage({ mode }: Props) {
         </Link>
         <p className="text-sm text-slate-500">{view.competition.name}</p>
       </div>
+      {mode === 'teacher' && <SessionBanner />}
 
       {view.teams.length === 0 ? (
         <Alert tone="amber">Todavía no hay equipos armados para esta competencia.</Alert>
@@ -258,7 +277,9 @@ export function StopwatchPage({ mode }: Props) {
               return (
                 <option key={t.id} value={t.id}>
                   {lock ? '● ' : ''}
-                  {t.name} · {t.members.length} integrantes{lock ? ` · cronometra ${personName(lock)}` : ''}
+                  {t.name}
+                  {t.schedule ? ` · ${scheduleLabel(t.schedule)}` : ''} · {t.members.length} integrantes
+                  {lock ? ` · cronometra ${personName(lock)}` : ''}
                 </option>
               );
             })}
@@ -362,6 +383,96 @@ function TeacherTeamGate({
     void requestTeam(true);
   }
 
+  /* ------- Serie programada: esperar la largada y derivar el reloj de `startedAt` ------- */
+
+  const isWrite = claim?.response.mode === 'write';
+  const [heatInfo, setHeatInfo] = useState<HeatPayload | null>(null);
+  // Largada para la que ya se cargaron los datos frescos del servidor.
+  const [freshFor, setFreshFor] = useState<number | null>(null);
+  const wake = useWakeLock(isWrite);
+
+  async function loadHeat() {
+    if (!paths.heat) return;
+    try {
+      setHeatInfo(await api.get<HeatPayload>(paths.heat(team.id)));
+    } catch {
+      // Se reintenta en la próxima consulta.
+    }
+  }
+  const refreshHeat = useThrottledCallback(loadHeat, 500);
+
+  /** Aviso de que cambió quién cronometra: si ahora es otra persona, se pasa a solo lectura al instante. */
+  async function checkHolder() {
+    try {
+      const live = await api.get<LivePayload>(paths.live!(team.id));
+      if (live.holder && !live.holder.isMe) {
+        handleLostLock(`Este equipo pasó a ser cronometrado por ${personName(live.holder)}. Quedaste en solo lectura.`);
+      }
+    } catch {
+      // Sin señal: el latido siguiente lo detecta.
+    }
+  }
+
+  const { connected } = useRealtime({
+    competitionId: competition.id,
+    role: 'timekeeper',
+    enabled: isWrite,
+    onMessage: (message) => {
+      if (message.type === 'heat') refreshHeat();
+      if (message.type === 'locks' && message.teamId === team.id) void checkHolder();
+    },
+    onConnected: refreshHeat,
+  });
+  usePolling(refreshHeat, connected ? POLL_CONNECTED_MS : HEAT_POLL_MS, isWrite);
+
+  const scheduledHeat = heatInfo?.scheduled ? heatInfo.heat : null;
+  const waiting = isWrite && scheduledHeat?.status === 'PENDING';
+  const startedAt =
+    isWrite && scheduledHeat && scheduledHeat.status !== 'PENDING' ? scheduledHeat.startedAt : null;
+
+  // Mientras espera la largada no hay pantalla de cronómetro: este celular sigue avisando que está activo.
+  async function waitHeartbeat() {
+    try {
+      await api.post(paths.heartbeat!(team.id), { postaElapsedMs: null, legElapsedMs: null, closed: false });
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 409) handleLostLock(errorMessage(err));
+    }
+  }
+  usePolling(waitHeartbeat, HEARTBEAT_MS, waiting);
+  useEffect(() => {
+    if (!waiting) return;
+    const wakeUp = () => {
+      if (document.visibilityState === 'visible') void waitHeartbeat();
+    };
+    document.addEventListener('visibilitychange', wakeUp);
+    window.addEventListener('online', wakeUp);
+    return () => {
+      document.removeEventListener('visibilitychange', wakeUp);
+      window.removeEventListener('online', wakeUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
+
+  // Al largar la serie se trae lo último del servidor (puede haber pasadas viejas en la vista cargada al entrar).
+  useEffect(() => {
+    if (startedAt === null) return;
+    let cancelled = false;
+    api
+      .get<LivePayload>(paths.live!(team.id))
+      .then((fresh) => {
+        if (cancelled) return;
+        setFreshTeam({ ...fresh.team, result: fresh.result as ViewTeam['result'] });
+        setFreshFor(startedAt);
+      })
+      .catch(() => {
+        if (!cancelled) setFreshFor(startedAt);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startedAt]);
+
   if (claimError) {
     return (
       <div className="space-y-3">
@@ -375,22 +486,46 @@ function TeacherTeamGate({
   if (!claim) return <Spinner label="Reservando el equipo…" />;
 
   if (claim.response.mode === 'write') {
+    if (!heatInfo) return <Spinner label="Consultando la serie…" />;
+    if (waiting && scheduledHeat) {
+      return (
+        <>
+          {notice && <Alert tone="amber">{notice}</Alert>}
+          <WaitingForStart
+            teamName={team.name}
+            heat={scheduledHeat}
+            liveConnected={connected}
+            wakeSupported={wake.supported}
+          />
+        </>
+      );
+    }
+    if (startedAt !== null && freshFor !== startedAt) return <Spinner label="Sincronizando con la largada…" />;
+    const schedule: ScheduleInfo | undefined = startedAt !== null ? { startedAt } : undefined;
     return (
       <>
         {notice && <Alert tone="amber">{notice}</Alert>}
+        {!wake.supported && (
+          <Alert tone="amber">
+            Este navegador no puede mantener la pantalla encendida: desactivá el bloqueo automático para no perder el
+            equipo.
+          </Alert>
+        )}
         <TeamStopwatch
+          key={`${team.id}:${startedAt ?? 'manual'}`}
           mode="teacher"
           readOnly={false}
           competition={competition}
           team={freshTeam ?? team}
           paths={paths}
           now={now}
+          schedule={schedule}
           onReordered={() => {
             setFreshTeam(null);
             onReordered();
           }}
           adopt={
-            claim.response.takenOver
+            !schedule && claim.response.takenOver
               ? { live: claim.response.live, liveAgeMs: claim.response.liveAgeMs, receivedAt: claim.receivedAt }
               : undefined
           }
@@ -415,6 +550,46 @@ function TeacherTeamGate({
         void requestTeam(false);
       }}
     />
+  );
+}
+
+/** Pantalla de espera: el equipo está en una serie que todavía no largó. Arranca solo cuando el organizador la inicia. */
+function WaitingForStart({
+  teamName,
+  heat,
+  liveConnected,
+  wakeSupported,
+}: {
+  teamName: string;
+  heat: NonNullable<HeatPayload['heat']>;
+  liveConnected: boolean;
+  wakeSupported: boolean;
+}) {
+  return (
+    <Card className="ring-2 ring-brand-300">
+      <div className="space-y-4 py-6 text-center">
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{teamName}</p>
+        <p className="text-3xl font-extrabold text-slate-900">Esperando la largada del organizador</p>
+        <div className="mx-auto inline-flex flex-col gap-1 rounded-2xl bg-brand-50 px-8 py-4">
+          <p className="text-lg font-semibold text-brand-800">
+            {heat.name || (heat.startTime ? `Serie ${heat.startTime}` : `Serie ${heat.order}`)}
+          </p>
+          <p className="text-5xl font-extrabold text-navy">{heat.lane ? `Carril ${heat.lane}` : 'Carril a sortear'}</p>
+        </div>
+        <p className="text-sm text-slate-500">
+          El cronómetro arranca solo cuando el organizador inicia la serie. Vos solo marcás “Llegó” cada vez que termina un
+          nadador. Dejá esta pantalla abierta.
+        </p>
+        <p className={`text-xs font-medium ${liveConnected ? 'text-emerald-600' : 'text-amber-600'}`}>
+          {liveConnected ? '● En vivo' : '● Conectando… (consultando cada pocos segundos)'}
+        </p>
+        {!wakeSupported && (
+          <p className="text-xs text-amber-700">
+            Este navegador no puede mantener la pantalla encendida: desactivá el bloqueo automático.
+          </p>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -536,7 +711,22 @@ function localFromRemote(remote: RemoteState): LocalState {
   };
 }
 
-function initialLocalState(competitionId: string, team: ViewTeam, adopt?: AdoptState): LocalState {
+function initialLocalState(
+  competitionId: string,
+  team: ViewTeam,
+  adopt?: AdoptState,
+  schedule?: ScheduleInfo,
+): LocalState {
+  const state = baseLocalState(competitionId, team, adopt, schedule);
+  return schedule ? { ...state, heatStartedAt: schedule.startedAt } : state;
+}
+
+function baseLocalState(
+  competitionId: string,
+  team: ViewTeam,
+  adopt?: AdoptState,
+  schedule?: ScheduleInfo,
+): LocalState {
   const serverLegs = team.result?.legs ?? [];
   // Tomó el control de un equipo que ya estaba corriendo: parte de lo del servidor y sigue el mismo reloj.
   if (adopt) {
@@ -558,7 +748,9 @@ function initialLocalState(competitionId: string, team: ViewTeam, adopt?: AdoptS
       finishTimeMs: adopt.live.closed ? team.result?.timeMs ?? null : null,
     };
   }
-  const stored = loadLocal(competitionId, team.id);
+  let stored = loadLocal(competitionId, team.id);
+  // En una serie programada, lo guardado vale solo si es de esta misma largada (si no, es de otra carrera).
+  if (schedule && stored && stored.heatStartedAt !== schedule.startedAt) stored = null;
   // Si hay cambios locales sin enviar, o el celular tiene más pasadas que el servidor, gana el celular.
   if (stored && (stored.pendingSync || stored.legs.length >= serverLegs.length)) return stored;
   if (team.result && serverLegs.length > 0) {
@@ -587,9 +779,12 @@ function TeamStopwatch({
   onReordered,
   adopt,
   remote,
+  schedule,
   onLostLock,
 }: {
   mode: 'organizer' | 'teacher';
+  /** Serie ya largada: el reloj arranca solo y se deriva de la hora de largada del servidor. */
+  schedule?: ScheduleInfo;
   /** Solo lectura: muestra lo que publica otro cronometrista, sin botones ni envíos. */
   readOnly: boolean;
   competition: PublicCompetition;
@@ -611,7 +806,7 @@ function TeamStopwatch({
   const postaDurationMs = competition.postaDurationMinutes * 60_000;
 
   const [local, setLocal] = useState<LocalState>(() =>
-    readOnly && remote ? localFromRemote(remote) : initialLocalState(competition.id, team, adopt),
+    readOnly && remote ? localFromRemote(remote) : initialLocalState(competition.id, team, adopt, schedule),
   );
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -743,6 +938,55 @@ function TeamStopwatch({
     void heartbeatRef.current();
   }, [local.legStartedAt, local.postaStartedAt, local.closed, local.legs.length]);
 
+  // Al volver a la pantalla (el celular se había bloqueado) o recuperar la señal, avisa enseguida que sigue activo.
+  useEffect(() => {
+    if (readOnly || !paths.heartbeat) return;
+    const wakeUp = () => {
+      if (document.visibilityState === 'visible') void heartbeatRef.current();
+    };
+    document.addEventListener('visibilitychange', wakeUp);
+    window.addEventListener('online', wakeUp);
+    return () => {
+      document.removeEventListener('visibilitychange', wakeUp);
+      window.removeEventListener('online', wakeUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly]);
+
+  /**
+   * Serie programada: el reloj no depende de un botón. La posta arranca en la largada de la serie y cada pasada
+   * empieza donde terminó la anterior (largada + suma de los tiempos ya cargados). Así quien entra tarde o toma
+   * el control queda sincronizado con el servidor.
+   */
+  const clockOffset = serverClock.offset;
+  useEffect(() => {
+    if (!schedule || readOnly) return;
+    const current = localRef.current;
+    if (current.closed) return;
+    const startLocal = serverClock.toLocal(schedule.startedAt);
+    const clock = scheduledClock({
+      heatStartedAt: startLocal,
+      legs: current.legs,
+      now: Date.now(),
+      durationMs: postaDurationMs,
+      closed: current.closed,
+    });
+    if (clock.timeUp || clock.legStartedAt === null) return;
+    const off = (a: number | null, b: number) => a === null || Math.abs(a - b) > 30;
+    if (off(current.postaStartedAt, clock.postaStartedAt) || off(current.legStartedAt, clock.legStartedAt)) {
+      commit(
+        {
+          ...current,
+          postaStartedAt: clock.postaStartedAt,
+          legStartedAt: clock.legStartedAt,
+          heatStartedAt: schedule.startedAt,
+        },
+        false,
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schedule?.startedAt, local.legs.length, local.legStartedAt, local.postaStartedAt, local.closed, clockOffset]);
+
   // Al salir de la pantalla se libera el equipo para que otra persona pueda cronometrarlo.
   useEffect(() => {
     if (readOnly || !paths.release) return;
@@ -812,7 +1056,8 @@ function TeamStopwatch({
   }
 
   function undoLeg() {
-    if (running || local.legs.length === 0 || locked) return;
+    // En una serie programada el reloj no se pausa: al deshacer, esa pasada se suma a la que está en curso.
+    if ((running && !schedule) || local.legs.length === 0 || locked) return;
     if (!window.confirm('¿Borrar la última pasada registrada?')) return;
     commit({ ...local, legs: local.legs.slice(0, -1) }, true);
   }
@@ -1012,10 +1257,20 @@ function TeamStopwatch({
                 >
                   ✓ Llegó{nextMember ? ` · Sale ${nextMember.firstName}` : ''}
                 </button>
-                <Button variant="secondary" size="lg" onClick={cancelLeg}>
-                  Pausar
-                </Button>
+                {schedule ? (
+                  <Button variant="secondary" size="lg" onClick={undoLeg} disabled={local.legs.length === 0}>
+                    Deshacer última
+                  </Button>
+                ) : (
+                  <Button variant="secondary" size="lg" onClick={cancelLeg}>
+                    Pausar
+                  </Button>
+                )}
               </div>
+            ) : schedule ? (
+              <p className="rounded-2xl bg-slate-100 py-6 text-lg font-semibold text-slate-600">
+                Sincronizando con la largada de la serie…
+              </p>
             ) : (
               <button
                 type="button"
@@ -1102,7 +1357,13 @@ function TeamStopwatch({
                 {planillaMode ? 'Ver resumen' : 'Editar planilla'}
               </Button>
               {!planillaMode && !locked && (
-                <Button size="sm" variant="ghost" className="text-rose-700" onClick={undoLeg} disabled={running || local.legs.length === 0}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-rose-700"
+                  onClick={undoLeg}
+                  disabled={(running && !schedule) || local.legs.length === 0}
+                >
                   Deshacer última
                 </Button>
               )}

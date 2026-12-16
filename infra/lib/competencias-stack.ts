@@ -86,8 +86,9 @@ export class CompetenciasStack extends cdk.Stack {
       generateSecret: false,
       preventUserExistenceErrors: true,
       authFlows: { userSrp: true, userPassword: false },
-      accessTokenValidity: cdk.Duration.hours(8),
-      idTokenValidity: cdk.Duration.hours(8),
+      // 12 h: una jornada larga de competencia no depende de una renovación del token en el medio.
+      accessTokenValidity: cdk.Duration.hours(12),
+      idTokenValidity: cdk.Duration.hours(12),
       refreshTokenValidity: cdk.Duration.days(30),
     });
 
@@ -133,6 +134,58 @@ export class CompetenciasStack extends cdk.Stack {
 
     table.grantReadWriteData(apiFunction);
     sessionSecret.grantRead(apiFunction);
+
+    /* ---------------------- WebSocket (avisos en vivo) ------------------- */
+
+    // Los celulares, el panel y el monitor abren una conexión y reciben avisos de cambios
+    // (largada de series, carriles, pasadas, quién cronometra) sin tener que consultar seguido.
+    const wsLogGroup = new logs.LogGroup(this, 'WsFunctionLogs', {
+      retention: logs.RetentionDays.ONE_MONTH,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const wsFunction = new NodejsFunction(this, 'WsFunction', {
+      entry: path.join(root, 'backend', 'src', 'wsIndex.ts'),
+      handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(10),
+      logGroup: wsLogGroup,
+      environment: {
+        TABLE_NAME: table.tableName,
+        NODE_OPTIONS: '--enable-source-maps',
+      },
+      bundling: {
+        minify: true,
+        sourceMap: true,
+        target: 'node22',
+        externalModules: [],
+      },
+      projectRoot: root,
+      depsLockFilePath: path.join(root, 'package-lock.json'),
+    });
+    table.grantReadWriteData(wsFunction);
+
+    const wsIntegration = new apigwIntegrations.WebSocketLambdaIntegration('WsIntegration', wsFunction);
+    const webSocketApi = new apigw.WebSocketApi(this, 'WebSocketApi', {
+      apiName: 'competencias-natacion-ws',
+      description: 'Avisos en tiempo real de competencias de natación',
+      connectRouteOptions: { integration: wsIntegration },
+      disconnectRouteOptions: { integration: wsIntegration },
+      defaultRouteOptions: { integration: wsIntegration },
+    });
+    // El cliente manda {"action":"ping"} cada pocos minutos para que API Gateway no corte por inactividad.
+    webSocketApi.addRoute('ping', { integration: wsIntegration });
+    const webSocketStage = new apigw.WebSocketStage(this, 'WebSocketStage', {
+      webSocketApi,
+      stageName: 'prod',
+      autoDeploy: true,
+      throttle: { rateLimit: 50, burstLimit: 100 },
+    });
+    webSocketStage.grantManagementApiAccess(wsFunction);
+    // La API HTTP publica los avisos a las conexiones abiertas.
+    webSocketStage.grantManagementApiAccess(apiFunction);
+    apiFunction.addEnvironment('WS_MANAGEMENT_URL', webSocketStage.callbackUrl);
 
     /* ---------------------------- API Gateway --------------------------- */
 
@@ -269,6 +322,7 @@ export class CompetenciasStack extends cdk.Stack {
           userPoolId: userPool.userPoolId,
           userPoolClientId: userPoolClient.userPoolClientId,
           apiBaseUrl: '/api',
+          wsUrl: webSocketStage.url,
         }),
       ],
       destinationBucket: siteBucket,
@@ -286,6 +340,7 @@ export class CompetenciasStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new cdk.CfnOutput(this, 'UserPoolClientId', { value: userPoolClient.userPoolClientId });
     new cdk.CfnOutput(this, 'ApiUrl', { value: httpApi.apiEndpoint });
+    new cdk.CfnOutput(this, 'WebSocketUrl', { value: webSocketStage.url });
     new cdk.CfnOutput(this, 'TableName', { value: table.tableName });
   }
 }

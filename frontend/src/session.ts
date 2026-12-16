@@ -31,6 +31,34 @@ export function getTeacherSession(): TeacherSession | null {
 export function saveTeacherSession(session: TeacherSession): void {
   localStorage.setItem(TEACHER_KEY, JSON.stringify(session));
   rememberTimekeeperName(session.firstName, session.lastName);
+  setTeacherSessionInvalid(false);
+}
+
+/* ---- Sesión vencida o inválida (el servidor respondió 401) ---- */
+
+let teacherSessionInvalid = false;
+const invalidListeners = new Set<() => void>();
+
+function setTeacherSessionInvalid(value: boolean): void {
+  if (teacherSessionInvalid === value) return;
+  teacherSessionInvalid = value;
+  invalidListeners.forEach((listener) => listener());
+}
+
+/** El servidor rechazó el token: se avisa en pantalla, pero NO se borra lo que hay guardado en el celular. */
+export function markTeacherSessionInvalid(): void {
+  setTeacherSessionInvalid(true);
+}
+
+export function subscribeTeacherSessionInvalid(listener: () => void): () => void {
+  invalidListeners.add(listener);
+  return () => {
+    invalidListeners.delete(listener);
+  };
+}
+
+export function isTeacherSessionInvalid(): boolean {
+  return teacherSessionInvalid;
 }
 
 export function clearTeacherSession(): void {

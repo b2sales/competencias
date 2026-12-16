@@ -1,5 +1,6 @@
 import {
   claimSchema,
+  findHeatOfTeam,
   isTimekeepingWindowOpen,
   liveStateSchema,
   type Competition,
@@ -22,6 +23,8 @@ import {
   releaseTeam,
 } from '../locks.js';
 import { isLockActive, liveAgeMs } from '../lockLogic.js';
+import { loadHeats } from '../heats.js';
+import { issueTicket, publish } from '../realtime.js';
 
 /**
  * Control de acceso del cronometrista:
@@ -70,6 +73,8 @@ export async function teacherClaim({ params, body, timekeeper }: Ctx) {
   await loadTeam(competition.id, params.teamId);
   const { force } = claimSchema.parse(body ?? {});
   const result = await claimTeam(competition.id, params.teamId, timekeeper!, { force });
+  // Quién cronometra cambió: los demás celulares y el panel se enteran enseguida.
+  if (result.mode === 'write') await publish(competition.id, { type: 'locks', teamId: params.teamId });
   return ok(result);
 }
 
@@ -89,7 +94,47 @@ export async function teacherHeartbeat({ params, body, timekeeper }: Ctx) {
 export async function teacherRelease({ params, timekeeper }: Ctx) {
   await assertTimekeeperAccess(params.id, timekeeper!);
   await releaseTeam(params.id, params.teamId, timekeeper!);
+  await publish(params.id, { type: 'locks', teamId: params.teamId });
   return noContent();
+}
+
+/**
+ * Dónde corre el equipo y si su serie ya largó. El celular espera la largada con esto y,
+ * cuando la serie está en marcha, deriva su reloj de `startedAt` (hora del servidor).
+ */
+export async function teacherHeat({ params, timekeeper }: Ctx) {
+  const competition = await assertTimekeeperAccess(params.id, timekeeper!);
+  await loadTeam(competition.id, params.teamId);
+  const serverNow = Date.now();
+  if (competition.type !== 'POSTA_AMERICANA') return ok({ scheduled: false, heat: null, serverNow });
+  const heats = await loadHeats(competition.id);
+  const heat = findHeatOfTeam(heats, params.teamId);
+  if (!heat) return ok({ scheduled: false, heat: null, serverNow });
+  const entry = heat.lanes.find((l) => l.teamId === params.teamId);
+  return ok({
+    scheduled: true,
+    heat: {
+      id: heat.id,
+      order: heat.order,
+      name: heat.name ?? null,
+      startTime: heat.startTime,
+      status: heat.status,
+      startedAt: heat.startedAt,
+      lane: entry?.lane ?? null,
+    },
+    serverNow,
+  });
+}
+
+/** Ticket de un solo uso para abrir el WebSocket del cronometrista. */
+export async function teacherWsTicket({ params, timekeeper }: Ctx) {
+  const competition = await assertTimekeeperAccess(params.id, timekeeper!);
+  const issued = await issueTicket({
+    competitionId: competition.id,
+    role: 'timekeeper',
+    sessionId: timekeeper!.sessionId,
+  });
+  return ok(issued);
 }
 
 /** Vista en vivo de un equipo, para quien lo mira en solo lectura. */
@@ -149,6 +194,7 @@ export async function organizerLocks({ params }: Ctx) {
 export async function organizerReleaseLock({ params }: Ctx) {
   await loadCompetition(params.id);
   await forceReleaseTeam(params.id, params.teamId);
+  await publish(params.id, { type: 'locks', teamId: params.teamId });
   return noContent();
 }
 

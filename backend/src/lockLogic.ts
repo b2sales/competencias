@@ -5,8 +5,11 @@ import type { LiveTeamState, TimekeeperInfo } from '@competencias/shared';
  * La reserva es un "lease": vence sola si el celular deja de mandar latidos.
  */
 
-/** Cuánto dura la reserva sin latidos (el celular manda uno cada ~10 s). */
-export const LOCK_LEASE_MS = 60_000;
+/**
+ * Cuánto dura la reserva sin latidos (el celular manda uno cada ~10 s).
+ * Son 2 minutos para aguantar una pantalla que se apaga un rato sin que otra persona se quede con el equipo.
+ */
+export const LOCK_LEASE_MS = 120_000;
 
 export const EMPTY_LIVE: LiveTeamState = { postaElapsedMs: null, legElapsedMs: null, closed: false };
 

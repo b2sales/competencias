@@ -116,6 +116,54 @@ export async function updateFields(
   );
 }
 
+/**
+ * Actualiza campos de un ítem solo si se cumple la condición. Devuelve `false` si la condición falla
+ * (por ejemplo, la serie ya cambió de estado); cualquier otro error se propaga.
+ */
+export async function updateFieldsIf(
+  PK: string,
+  SK: string,
+  fields: Record<string, unknown>,
+  condition: string,
+  conditionValues: Record<string, unknown> = {},
+  conditionNames: Record<string, string> = {},
+): Promise<boolean> {
+  const names: Record<string, string> = { ...conditionNames };
+  const values: Record<string, unknown> = { ...conditionValues };
+  const sets: string[] = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    names[`#f_${key}`] = key;
+    values[`:f_${key}`] = value;
+    sets.push(`#f_${key} = :f_${key}`);
+  }
+  if (sets.length === 0) return true;
+  try {
+    await client.send(
+      new UpdateCommand({
+        TableName: tableName(),
+        Key: { PK, SK },
+        UpdateExpression: `SET ${sets.join(', ')}`,
+        ConditionExpression: condition,
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: Object.keys(values).length > 0 ? values : undefined,
+      }),
+    );
+    return true;
+  } catch (error) {
+    if (isConditionalCheckFailed(error)) return false;
+    throw error;
+  }
+}
+
+/** Borra un ítem y devuelve lo que tenía (null si no existía). Sirve para consumir tickets de un solo uso. */
+export async function takeItem<T extends Item = Item>(PK: string, SK: string): Promise<T | null> {
+  const result = await client.send(
+    new DeleteCommand({ TableName: tableName(), Key: { PK, SK }, ReturnValues: 'ALL_OLD' }),
+  );
+  return (result.Attributes as T | undefined) ?? null;
+}
+
 export async function deleteItem(PK: string, SK: string): Promise<void> {
   await client.send(new DeleteCommand({ TableName: tableName(), Key: { PK, SK } }));
 }

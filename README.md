@@ -63,9 +63,9 @@ El script compila backend y frontend, y luego ejecuta `cdk deploy`. Al terminar,
 
 - `SiteUrl`: dirección del panel y del QR (CloudFront).
 - `UserPoolId`, `UserPoolClientId`: datos de Cognito.
-- `ApiUrl`, `TableName`.
+- `ApiUrl`, `TableName`, `WebSocketUrl` (avisos en tiempo real).
 
-El frontend recibe la configuración de Cognito en `/config.json`, que genera el propio deploy.
+El frontend recibe la configuración de Cognito y la URL del WebSocket (`wsUrl`) en `/config.json`, que genera el propio deploy.
 
 Para ver el stack sin desplegar: `npm run synth`. Para desinstalar: `npm run destroy -w infra`. La tabla de DynamoDB, el User Pool y el secreto de sesión tienen política `RETAIN` (no se borran con el stack; hay que eliminarlos a mano si se quieren descartar los datos). El bucket del sitio sí se vacía y se borra.
 
@@ -99,6 +99,16 @@ Después entrá a `SiteUrl/admin/login` con ese mail y la clave definitiva.
 5. **Cronometraje**: cada cronometrista entra a `SiteUrl/profesor/ingresar` desde su celular, escribe el código (no distingue mayúsculas) y su nombre y apellido, y elige el equipo que cronometra. Un equipo tiene un solo cronometrista a la vez; si otra persona abre un equipo ocupado, ve el mismo cronómetro en vivo en solo lectura (con opción de *Tomar control*). En la pestaña *Cronometristas* el organizador ve quién cronometra cada equipo y puede liberarlo. Desde el panel también se puede cronometrar con *Cronómetro*.
 6. **Resultados y estadísticas**: cargá los tiempos individuales en *Resultados* y revisá *Estadísticas*.
 
+### Postas americanas: programación y gestión en vivo
+
+En las postas americanas el panel de la competencia se ordena por etapas: *Preparación* (Afiche y QR, Inscriptos, Equipos, **Programación**), *Día de la carrera* (**En vivo**, Cronometristas) y *Cierre* (Resultados y tiempos, Estadísticas). El día de la competencia se abre directamente en *En vivo*.
+
+1. **Programación**: definí la cantidad de carriles (5 por defecto) y armá las series (`Armar automáticamente` reparte los equipos según los carriles y escalona los horarios). Cada serie tiene horario, nombre opcional y un carril por equipo. El carril se cambia tocando un equipo y luego el carril (si está ocupado se intercambian), arrastrando, o con las flechas ↑↓. *Sortear carriles* (Fisher-Yates con generador criptográfico; en toda la programación, *Sortear todas*) y *Sortear los que faltan* sirven para hacerlo minutos antes de largar; *Deshacer* vuelve atrás y el indicador muestra si el cambio ya se guardó.
+2. **En vivo**: muestra la serie en curso con un cuentarregresiva grande, qué cronometrista tiene cada equipo (con alerta si falta), los metros de cada carril en tiempo real, la próxima serie (con los carriles editables y el botón *Iniciar cronómetro*), las demás series pendientes, el ranking parcial por categoría y las series finalizadas. *Abrir pantalla del público* abre `/admin/competencias/ID/pantalla`.
+3. **Largada**: al confirmar *Iniciar cronómetro* el servidor guarda la hora de largada y todos los celulares de los equipos de esa serie arrancan solos. Mientras tanto muestran *Esperando la largada del organizador · Serie · Carril*. El cronometrista solo marca *Llegó* en cada cambio de nadador; la pasada siguiente arranca en la largada más la suma de los tiempos ya cargados, así que deshacer una pasada (permitido aun con el reloj corriendo) corrige el reloj. Los equipos sin serie conservan el inicio manual.
+4. **Pantalla del público** (`/pantalla`): fondo oscuro, cuenta regresiva gigante, equipos abajo con sus metros en vivo. Tecla `F` para pantalla completa; mantiene la pantalla encendida (Wake Lock) y avisa si dejó de recibir datos.
+5. **Finalizar serie** cierra la serie (los equipos que sigan abiertos se cierran desde su celular). *Largó por error* devuelve la serie a pendiente y borra los resultados de esos equipos (con confirmación).
+
 ## Desarrollo local
 
 Para trabajar con el frontend contra el backend desplegado:
@@ -110,7 +120,8 @@ Para trabajar con el frontend contra el backend desplegado:
      "region": "us-east-1",
      "userPoolId": "UserPoolId",
      "userPoolClientId": "UserPoolClientId",
-     "apiBaseUrl": "ApiUrl"
+     "apiBaseUrl": "ApiUrl",
+     "wsUrl": "WebSocketUrl"
    }
    ```
 
@@ -125,6 +136,8 @@ Para trabajar con el frontend contra el backend desplegado:
 - **Costos**: DynamoDB on-demand, Lambda y HTTP API cobran por uso; S3 y CloudFront tienen tráfico mínimo. El único costo fijo relevante es el secreto de Secrets Manager (~USD 0.40/mes).
 - **Privacidad**: el autocompletado por DNI devuelve nombre, fecha de nacimiento y horario de entrenamiento a quien ingrese un DNI. Es el comportamiento acordado (solo DNI), pero conviene tenerlo presente.
 - **Código de cronometristas**: son las primeras 4 letras o dígitos del nombre de la competencia más un número de 4 dígitos (máximo 8 caracteres, sin distinguir mayúsculas). Solo sirve el día de la competencia y el siguiente. Como el prefijo sale del nombre (que es público), la protección real es el número: se limita a 10 intentos fallidos por IP cada 15 minutos. Si el código se filtra, el organizador genera uno nuevo (las sesiones ya iniciadas siguen vigentes hasta su vencimiento).
-- **Sesión del cronometrista**: JWT con nombre, apellido y competencia; vence al fin del día siguiente a la competencia. Cada ingreso es una sesión distinta.
-- **Un cronometrista por equipo**: el equipo se reserva con un *lease* de 60 s que el celular renueva cada 10 s. Si el celular se queda sin batería o señal, el equipo se libera solo; quien lo mira en solo lectura también puede tomar el control. Los tiempos guardan quién cronometró (`timedBy` y `timekeepers` del resultado) y se ven en *Resultados y tiempos* y en las estadísticas de equipos.
+- **Sesión del cronometrista**: JWT con nombre, apellido y competencia; vence al fin del día siguiente a la competencia, así que cubre una jornada de 10 horas. El `sessionId` es estable: sale de un HMAC del nombre y apellido normalizados (sin tildes ni mayúsculas) y la competencia, por lo que quien vuelve a ingresar (o recarga) recupera su equipo. Si el servidor responde 401, el celular conserva lo cargado y muestra un aviso para volver a ingresar sin perder datos.
+- **Sesión del organizador**: los tokens de Cognito duran 12 horas (id y access) y el refresh token los renueva en segundo plano. Si la renovación fallara, el monitor lo nota porque deja de recibir datos y muestra un aviso en pantalla.
+- **Tiempo real**: un WebSocket de API Gateway avisa cambios de series, tablero y reservas. El cliente se conecta con un ticket de un solo uso (30 s) para que el token no viaje en la URL, manda un `ping` cada 5 minutos y se reconecta solo. Si no hay conexión, consulta cada 2,5 s (12 s con el WebSocket activo, solo como respaldo). La precisión del reloj no depende de la latencia de los avisos: se deriva de la hora de largada del servidor y de un desfase de reloj medido contra el servidor (se queda con la muestra de menor latencia y recalibra cada 5 min). Requiere el paquete `@aws-sdk/client-apigatewaymanagementapi`.
+- **Un cronometrista por equipo**: el equipo se reserva con un *lease* de 120 s que el celular renueva cada 10 s y apenas vuelve a la pantalla o recupera la señal (los celulares bloqueados suspenden los temporizadores). Se usa Wake Lock para que la pantalla no se apague. Si el celular se queda sin batería o señal, el equipo se libera solo; quien lo mira en solo lectura también puede tomar el control. Los tiempos guardan quién cronometró (`timedBy` y `timekeepers` del resultado) y se ven en *Resultados y tiempos* y en las estadísticas de equipos.
 - **Datos viejos**: los profesores cargados con el login por mail quedan sin uso en DynamoDB y no molestan. Las competencias existentes reciben su código la primera vez que se abre la pestaña *Cronometristas*.

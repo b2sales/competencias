@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { sessionExpiry, signTimekeeperSession, verifyTimekeeperSession } from '../auth.js';
+import { deriveSessionId, sessionExpiry, signTimekeeperSession, verifyTimekeeperSession } from '../auth.js';
 
 const SECRET = 'test-secret-with-enough-length-1234567890';
+
+describe('sessionId estable por persona', () => {
+  it('es el mismo al volver a ingresar, sin importar mayúsculas, tildes ni espacios', () => {
+    const a = deriveSessionId(SECRET, 'comp-1', 'Ana', 'Pérez');
+    expect(deriveSessionId(SECRET, 'comp-1', '  ana ', 'PEREZ')).toBe(a);
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('cambia con la persona, la competencia o la clave', () => {
+    const a = deriveSessionId(SECRET, 'comp-1', 'Ana', 'Pérez');
+    expect(deriveSessionId(SECRET, 'comp-1', 'Ana', 'Gómez')).not.toBe(a);
+    expect(deriveSessionId(SECRET, 'comp-2', 'Ana', 'Pérez')).not.toBe(a);
+    expect(deriveSessionId('otra-clave-0000000000000000000000', 'comp-1', 'Ana', 'Pérez')).not.toBe(a);
+  });
+});
 
 describe('sesión del cronometrista', () => {
   // Competencia el 20/12/2026 (hora argentina): vence el 21/12 a las 23:59:59.999 (-03:00).

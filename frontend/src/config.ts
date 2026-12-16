@@ -5,6 +5,8 @@ export interface AppConfig {
   userPoolId: string;
   userPoolClientId: string;
   apiBaseUrl: string;
+  /** URL wss:// de los avisos en tiempo real (si falta, se usa solo la consulta periódica). */
+  wsUrl?: string;
 }
 
 let config: AppConfig | null = null;

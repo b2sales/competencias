@@ -42,6 +42,14 @@ export function genderLabel(gender: 'M' | 'F'): string {
   return gender === 'F' ? 'Femenino' : 'Masculino';
 }
 
+/** Nombre de una serie para mostrar: el que le puso el organizador, o "Serie 2 · 10:30". */
+export function heatTitle(
+  heat: { name?: string | null; startTime: string | null },
+  index: number,
+): string {
+  return heat.name || (heat.startTime ? `Serie ${index + 1} · ${heat.startTime}` : `Serie ${index + 1}`);
+}
+
 export function formatMeters(meters: number | null | undefined): string {
   return meters === null || meters === undefined ? '—' : `${meters.toLocaleString('es-AR')} m`;
 }

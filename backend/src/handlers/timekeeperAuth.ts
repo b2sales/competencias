@@ -3,9 +3,8 @@ import { type Ctx } from './context.js';
 import { getItem, incrementField, putItem } from '../db.js';
 import { keys } from '../keys.js';
 import { loadCompetition } from '../domain.js';
-import { issueTimekeeperSession } from '../auth.js';
+import { deriveSessionId, getSessionSecret, issueTimekeeperSession } from '../auth.js';
 import { ApiError, forbidden, ok, tooManyRequests, unauthorized } from '../http.js';
-import { randomUUID } from 'node:crypto';
 
 /** Intentos fallidos permitidos por IP en la ventana (varios cronometristas comparten wifi). */
 export const MAX_FAILED_LOGINS = 10;
@@ -39,7 +38,7 @@ async function registerFailure(ip: string, now: number): Promise<void> {
 
 /**
  * Ingreso del cronometrista: código de la competencia + nombre y apellido.
- * No hay cuentas: cada ingreso crea una sesión nueva que identifica a la persona.
+ * No hay cuentas: la identidad sale de la competencia y el nombre, así quien reingresa recupera lo suyo.
  */
 export async function login({ body, sourceIp }: Ctx) {
   const input = timekeeperLoginSchema.parse(body);
@@ -73,7 +72,7 @@ export async function login({ body, sourceIp }: Ctx) {
   }
 
   const session = {
-    sessionId: randomUUID(),
+    sessionId: deriveSessionId(await getSessionSecret(), competition.id, input.firstName, input.lastName),
     competitionId: competition.id,
     firstName: input.firstName,
     lastName: input.lastName,

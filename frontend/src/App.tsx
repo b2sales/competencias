@@ -10,6 +10,7 @@ import { CompetitionFormPage } from './pages/admin/CompetitionFormPage';
 import { CompetitionDetailPage } from './pages/admin/CompetitionDetailPage';
 import { GlobalStatsPage } from './pages/admin/GlobalStatsPage';
 import { SwimmersPage } from './pages/admin/SwimmersPage';
+import { ScreenPage } from './pages/admin/ScreenPage';
 import { StopwatchPage } from './pages/timekeeper/StopwatchPage';
 import { InscripcionPage } from './pages/public/InscripcionPage';
 import { TeacherLoginPage } from './pages/timekeeper/TeacherLoginPage';
@@ -62,6 +63,16 @@ export default function App() {
         <Route path="estadisticas" element={<GlobalStatsPage />} />
         <Route path="nadadores" element={<SwimmersPage />} />
       </Route>
+
+      {/* Pantalla para el público (ventana aparte, sin el menú del panel) */}
+      <Route
+        path="/admin/competencias/:id/pantalla"
+        element={
+          <RequireOrganizer>
+            <ScreenPage />
+          </RequireOrganizer>
+        }
+      />
 
       {/* Cronometrista (código de la competencia) */}
       <Route path="/profesor/ingresar" element={<TeacherLoginPage />} />

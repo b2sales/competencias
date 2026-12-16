@@ -10,23 +10,59 @@ import { TeamsTab } from './tabs/TeamsTab';
 import { ResultsTab } from './tabs/ResultsTab';
 import { TimekeepersTab } from './tabs/TimekeepersTab';
 import { StatsTab } from './tabs/StatsTab';
+import { ScheduleTab } from './tabs/ScheduleTab';
+import { LiveTab } from './tabs/LiveTab';
 
-const TABS = [
-  { key: 'afiche', label: 'Afiche y QR' },
-  { key: 'inscriptos', label: 'Inscriptos' },
-  { key: 'equipos', label: 'Equipos' },
-  { key: 'resultados', label: 'Resultados y tiempos' },
-  { key: 'cronometristas', label: 'Cronometristas' },
-  { key: 'estadisticas', label: 'Estadísticas' },
-] as const;
+type TabKey = 'afiche' | 'inscriptos' | 'equipos' | 'programacion' | 'envivo' | 'cronometristas' | 'resultados' | 'estadisticas';
 
-type TabKey = (typeof TABS)[number]['key'];
+interface TabGroup {
+  label: string;
+  tabs: { key: TabKey; label: string }[];
+}
+
+/**
+ * Pestañas por etapas de la competencia. Programación y En vivo solo existen en la posta americana.
+ */
+function tabGroups(competition: Competition | null): TabGroup[] {
+  const posta = competition?.type === 'POSTA_AMERICANA';
+  return [
+    {
+      label: 'Preparación',
+      tabs: [
+        { key: 'afiche', label: 'Afiche y QR' },
+        { key: 'inscriptos', label: 'Inscriptos' },
+        { key: 'equipos', label: 'Equipos' },
+        ...(posta ? [{ key: 'programacion' as const, label: 'Programación' }] : []),
+      ],
+    },
+    {
+      label: 'Día de la carrera',
+      tabs: [
+        ...(posta ? [{ key: 'envivo' as const, label: 'En vivo' }] : []),
+        { key: 'cronometristas', label: 'Cronometristas' },
+      ],
+    },
+    {
+      label: 'Cierre',
+      tabs: [
+        { key: 'resultados', label: 'Resultados y tiempos' },
+        { key: 'estadisticas', label: 'Estadísticas' },
+      ],
+    },
+  ];
+}
 
 export function CompetitionDetailPage() {
   const { id = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = (searchParams.get('tab') as TabKey) || 'afiche';
   const [competition, setCompetition] = useState<Competition | null>(null);
+  const groups = tabGroups(competition);
+  const allTabs = groups.flatMap((g) => g.tabs);
+  const requested = searchParams.get('tab') as TabKey | null;
+  // Sin pestaña pedida: el día de la carrera de una posta americana se abre En vivo; si no, Afiche y QR.
+  const defaultTab: TabKey =
+    competition?.type === 'POSTA_AMERICANA' && competition.date === todayART() ? 'envivo' : 'afiche';
+  const tab: TabKey = requested && allTabs.some((t) => t.key === requested) ? requested : defaultTab;
   const [counts, setCounts] = useState<{
     registrations: number;
     teams: number;
@@ -137,24 +173,35 @@ export function CompetitionDetailPage() {
         </div>
       )}
 
-      <nav className="no-print -mx-3 mb-5 flex flex-nowrap gap-1 overflow-x-auto border-b border-slate-200 px-3 sm:mx-0 sm:mb-6 sm:px-0">
-        {TABS.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            onClick={() => setSearchParams({ tab: item.key })}
-            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-medium sm:px-4 ${
-              tab === item.key ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            {item.label}
-          </button>
+      <nav className="no-print -mx-3 mb-5 flex flex-nowrap items-end gap-3 overflow-x-auto border-b border-slate-200 px-3 sm:mx-0 sm:mb-6 sm:px-0">
+        {groups.map((group) => (
+          <div key={group.label} className="shrink-0">
+            <p className="px-3.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 sm:px-4">{group.label}</p>
+            <div className="flex gap-1">
+              {group.tabs.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setSearchParams({ tab: item.key })}
+                  className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-medium sm:px-4 ${
+                    tab === item.key
+                      ? 'border-brand-600 text-brand-700'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
       </nav>
 
       {tab === 'afiche' && <PosterTab competition={competition} onSaved={setCompetition} />}
       {tab === 'inscriptos' && <RegistrationsTab competition={competition} onChanged={load} />}
       {tab === 'equipos' && <TeamsTab competition={competition} onChanged={load} />}
+      {tab === 'programacion' && <ScheduleTab competition={competition} />}
+      {tab === 'envivo' && <LiveTab competition={competition} />}
       {tab === 'resultados' && <ResultsTab competition={competition} />}
       {tab === 'cronometristas' && <TimekeepersTab competition={competition} onSaved={setCompetition} />}
       {tab === 'estadisticas' && <StatsTab competitionId={competition.id} />}

@@ -15,6 +15,14 @@ export const keys = {
   }),
   /** Reserva del equipo por un cronometrista (dentro de la partición de la competencia). */
   teamLock: (compId: string, teamId: string) => ({ PK: `COMP#${compId}`, SK: `LOCK#TEAM#${teamId}` }),
+  /** Serie (heat) de una posta americana. */
+  heat: (compId: string, heatId: string) => ({ PK: `COMP#${compId}`, SK: `HEAT#${heatId}` }),
+  /** Conexión WebSocket abierta de un cliente de la competencia. */
+  wsConnection: (compId: string, connectionId: string) => ({ PK: `COMP#${compId}`, SK: `WS#${connectionId}` }),
+  /** Búsqueda connectionId -> competencia (para limpiar al desconectar). */
+  wsConnectionLookup: (connectionId: string) => ({ PK: `WSCONN#${connectionId}`, SK: 'LOOKUP' }),
+  /** Ticket de un solo uso para abrir el WebSocket sin dejar el token en la URL. */
+  wsTicket: (ticket: string) => ({ PK: `WSTICKET#${ticket}`, SK: 'TICKET' }),
   swimmerProfile: (dni: string) => ({ PK: `SWIMMER#${dni}`, SK: 'PROFILE' }),
   /** Búsqueda código de ingreso -> competencia. */
   timekeeperCodeLookup: (code: string) => ({ PK: `TKCODE#${code}`, SK: 'LOOKUP' }),
@@ -38,6 +46,8 @@ export const prefixes = {
   individualResult: 'RES#IND#',
   teamResult: 'RES#TEAM#',
   lock: 'LOCK#TEAM#',
+  heat: 'HEAT#',
+  wsConnection: 'WS#',
   gsiRegistration: 'REG#',
   gsiResult: 'RES#',
 };

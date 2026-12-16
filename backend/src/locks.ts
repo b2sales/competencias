@@ -32,6 +32,17 @@ export async function loadLock(compId: string, teamId: string): Promise<TeamLock
   return toLock(await getItem(k.PK, k.SK));
 }
 
+/** Reservas vigentes de la competencia con todo su detalle, por equipo. */
+export async function loadActiveLockMap(compId: string, now: number = Date.now()): Promise<Map<string, TeamLock>> {
+  const items = await queryPartition(keys.competitionPrefix(compId), prefixes.lock);
+  const map = new Map<string, TeamLock>();
+  for (const item of items) {
+    const lock = toLock(item);
+    if (isLockActive(lock, now)) map.set((item.SK as string).slice(prefixes.lock.length), lock);
+  }
+  return map;
+}
+
 /** Reservas vigentes de la competencia, por equipo. */
 export async function loadActiveLocks(
   compId: string,
