@@ -879,8 +879,9 @@ function localFromRemote(remote: RemoteState): LocalState {
     status: payload.result?.status ?? 'OK',
     postaStartedAt: anchor(live?.postaElapsedMs),
     legStartedAt: anchor(live?.legElapsedMs),
-    closed: live?.closed ?? false,
-    finishTimeMs: live?.closed ? payload.result?.timeMs ?? null : null,
+    // Sin cronometrista activo no hay latido: la posta cerrada se lee del resultado guardado.
+    closed: live?.closed ?? payload.result?.closed ?? false,
+    finishTimeMs: (live?.closed ?? payload.result?.closed) ? payload.result?.timeMs ?? null : null,
   };
 }
 
@@ -922,11 +923,13 @@ function baseLocalState(
     };
   }
   let stored = loadLocal(competitionId, team.id);
+  // La posta ya se cerró (desde otro celular o desde el panel): el servidor manda sobre un guardado viejo sin cambios pendientes.
+  if (stored && team.result?.closed && !stored.closed && !stored.pendingSync) stored = null;
   // En una serie programada, lo guardado vale solo si es de esta misma largada (si no, es de otra carrera).
   if (schedule && stored && stored.heatStartedAt !== schedule.startedAt) stored = null;
   // Si hay cambios locales sin enviar, o el celular tiene más pasadas que el servidor, gana el celular.
   if (stored && (stored.pendingSync || stored.legs.length >= serverLegs.length)) return stored;
-  if (team.result && serverLegs.length > 0) {
+  if (team.result && (serverLegs.length > 0 || team.result.closed)) {
     return {
       ...EMPTY_LOCAL,
       legs: serverLegs.map((l) => ({
@@ -937,6 +940,8 @@ function baseLocalState(
       })),
       extraMeters: team.result.extraMeters,
       status: team.result.status,
+      closed: Boolean(team.result.closed),
+      finishTimeMs: team.result.closed ? team.result.timeMs : null,
     };
   }
   return stored ?? EMPTY_LOCAL;

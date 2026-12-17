@@ -51,7 +51,7 @@ export type ClaimResponse =
 /** Respuesta de GET .../teams/:teamId/live (lo que ve quien está en solo lectura). */
 export interface LivePayload {
   team: Team;
-  result: Pick<TeamResult, 'status' | 'legs' | 'extraMeters' | 'distanceMeters' | 'timeMs'> | null;
+  result: Pick<TeamResult, 'status' | 'legs' | 'extraMeters' | 'distanceMeters' | 'timeMs' | 'closed'> | null;
   holder: { firstName: string; lastName: string; isMe: boolean } | null;
   live: LiveTeamState | null;
   liveAgeMs: number;

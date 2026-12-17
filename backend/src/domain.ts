@@ -349,6 +349,11 @@ export interface ResultsView {
 }
 
 /** Arma la vista de resultados con posiciones calculadas (general y por categoría). */
+/** La posta fue cerrada por el cronometrista (se cargó el tiempo final). */
+export function isTeamResultClosed(item: Record<string, unknown>): boolean {
+  return item.closed === true;
+}
+
 export async function buildResultsView(competition: Competition): Promise<ResultsView> {
   const items = await loadResultItems(competition.id);
   const registrations = new Map((await loadRegistrations(competition.id)).map((r) => [r.dni, r]));
@@ -416,6 +421,7 @@ export async function buildResultsView(competition: Competition): Promise<Result
       extraMeters: item.extraMeters ?? 0,
       distanceMeters: item.distanceMeters ?? 0,
       timeMs: item.timeMs ?? null,
+      closed: isTeamResultClosed(item),
       categorySnapshot: item.categorySnapshot,
       manualPosition: (item.manualPosition as number | null | undefined) ?? null,
       timedBy: (item.timedBy as TimekeeperInfo | null | undefined) ?? null,
