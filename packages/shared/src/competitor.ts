@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isIsoDate } from './age.js';
 import { dniSchema, swimmerProfileInputSchema } from './schemas.js';
+import type { SwimmerRanking, SwimmerStats } from './swimmerStats.js';
 import type { CompetitionType, Gender, HeatStatus, ResultStatus, TeamGenderCategory } from './types.js';
 
 /**
@@ -70,6 +71,7 @@ export interface MePersonalBest {
 }
 
 export interface MeLeg {
+  competitionId: string;
   competitionName: string;
   competitionDate: string;
   teamName: string;
@@ -141,6 +143,10 @@ export interface MeDashboard {
   legs: MeLeg[];
   legSummaries: MeLegSummary[];
   teams: MeTeamRow[];
+  /** Resumen estadístico (mejores tiempos, evolución, edad, postas). */
+  stats: SwimmerStats;
+  /** Posición entre los nadadores (sin nombres de otros). Null si no hay datos. */
+  ranking: SwimmerRanking | null;
   upcoming: MeUpcomingCompetition[];
 }
 

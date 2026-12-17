@@ -1,61 +1,30 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { signOut } from 'aws-amplify/auth';
 import {
   formatSwimTime,
   type MeDashboard,
-  type MeHistoryRow,
   type MeLive,
   type MeStatus,
 } from '@competencias/shared';
 import { api, errorMessage } from '../../api';
-import { Alert, Badge, Button, Card, Field, Input, Spinner, StatCard, Table, Td, Th } from '../../components/ui';
+import { Alert, Badge, Button, Card, Field, Input, Spinner, StatCard } from '../../components/ui';
 import { formatDate, genderCategoryLabel, typeLabel } from '../../format';
 import { rememberDni } from '../../session';
 import { usePolling, useThrottledCallback } from '../../hooks';
 import { POLL_CONNECTED_MS, POLL_DISCONNECTED_MS, useRealtime } from '../../realtime';
 import { LiveCard } from './LiveCard';
+import { SwimmerStatsPanel } from '../../components/SwimmerStatsPanel';
 
 type Tab = 'resumen' | 'tiempos' | 'equipos' | 'proximas' | 'perfil';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'resumen', label: 'Resumen' },
-  { id: 'tiempos', label: 'Mis tiempos' },
+  { id: 'tiempos', label: 'Mis estadísticas' },
   { id: 'equipos', label: 'Mis equipos' },
   { id: 'proximas', label: 'Próximas competencias' },
   { id: 'perfil', label: 'Mi perfil' },
 ];
-
-/** Línea simple con la evolución de los tiempos de una prueba (de la más antigua a la más reciente). */
-function Evolution({ rows }: { rows: MeHistoryRow[] }) {
-  const points = rows.filter((r) => r.status === 'OK' && r.timeMs !== null).map((r) => r.timeMs as number);
-  if (points.length < 2) return <span className="text-xs text-slate-400">Se necesitan 2 marcas</span>;
-  const min = Math.min(...points);
-  const max = Math.max(...points);
-  const span = max - min || 1;
-  const w = 120;
-  const h = 32;
-  const coords = points.map((p, i) => {
-    const x = (i / (points.length - 1)) * (w - 8) + 4;
-    // Un tiempo menor es mejor: queda más arriba.
-    const y = ((p - min) / span) * (h - 8) + 4;
-    return [x, y] as const;
-  });
-  const improved = points[points.length - 1] <= points[0];
-  return (
-    <svg width={w} height={h} role="img" aria-label="Evolución de tus tiempos" className="overflow-visible">
-      <polyline
-        fill="none"
-        stroke={improved ? '#059669' : '#d97706'}
-        strokeWidth={2}
-        points={coords.map(([x, y]) => `${x},${y}`).join(' ')}
-      />
-      {coords.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={2.5} fill={improved ? '#059669' : '#d97706'} />
-      ))}
-    </svg>
-  );
-}
 
 export function CompetitorHomePage() {
   const navigate = useNavigate();
@@ -118,16 +87,6 @@ export function CompetitorHomePage() {
     await signOut().catch(() => undefined);
     navigate('/competidor/ingresar', { replace: true });
   }
-
-  const historyByEvent = useMemo(() => {
-    const groups = new Map<string, MeHistoryRow[]>();
-    for (const row of [...(dashboard?.history ?? [])].sort((a, b) => a.competitionDate.localeCompare(b.competitionDate))) {
-      const bucket = groups.get(row.eventName) ?? [];
-      bucket.push(row);
-      groups.set(row.eventName, bucket);
-    }
-    return groups;
-  }, [dashboard]);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -221,89 +180,7 @@ export function CompetitorHomePage() {
               </>
             )}
 
-            {tab === 'tiempos' && (
-              <>
-                <Card title="Evolución por prueba">
-                  {historyByEvent.size === 0 ? (
-                    <p className="text-sm text-slate-500">Cuando se carguen tus tiempos, vas a ver tu evolución acá.</p>
-                  ) : (
-                    <ul className="divide-y divide-slate-100">
-                      {[...historyByEvent.entries()].map(([eventName, rows]) => {
-                        const ok = rows.filter((r) => r.status === 'OK' && r.timeMs !== null);
-                        const best = ok.length ? Math.min(...ok.map((r) => r.timeMs as number)) : null;
-                        return (
-                          <li key={eventName} className="flex items-center justify-between gap-3 py-3 text-sm">
-                            <span>
-                              <span className="font-medium text-slate-900">{eventName}</span>
-                              <span className="block text-xs text-slate-500">
-                                {rows.length} {rows.length === 1 ? 'participación' : 'participaciones'} · mejor {formatSwimTime(best)}
-                              </span>
-                            </span>
-                            <Evolution rows={rows} />
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </Card>
-
-                <Card title="Historial">
-                  {dashboard.history.length === 0 ? (
-                    <p className="text-sm text-slate-500">Sin resultados individuales todavía.</p>
-                  ) : (
-                    <Table>
-                      <thead>
-                        <tr>
-                          <Th>Fecha</Th>
-                          <Th>Competencia</Th>
-                          <Th>Prueba</Th>
-                          <Th>Tiempo</Th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {dashboard.history.map((row) => (
-                          <tr key={`${row.competitionId}-${row.eventId}`}>
-                            <Td>{formatDate(row.competitionDate)}</Td>
-                            <Td>{row.competitionName}</Td>
-                            <Td>{row.eventName}</Td>
-                            <Td className="font-semibold tabular-nums">
-                              {row.status === 'OK' ? formatSwimTime(row.timeMs) : row.status}
-                            </Td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Table>
-                  )}
-                </Card>
-
-                {dashboard.legSummaries.length > 0 && (
-                  <Card title="Tus pasadas en postas">
-                    <Table>
-                      <thead>
-                        <tr>
-                          <Th>Distancia</Th>
-                          <Th>Pasadas</Th>
-                          <Th>Mejor</Th>
-                          <Th>Promedio</Th>
-                          <Th>Peor</Th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {dashboard.legSummaries.map((s) => (
-                          <tr key={s.distance}>
-                            <Td className="font-medium">{s.distance}</Td>
-                            <Td>{s.passes}</Td>
-                            <Td className="tabular-nums">{formatSwimTime(s.best)}</Td>
-                            <Td className="tabular-nums">{formatSwimTime(s.average)}</Td>
-                            <Td className="tabular-nums">{formatSwimTime(s.worst)}</Td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Table>
-                  </Card>
-                )}
-              </>
-            )}
+            {tab === 'tiempos' && <SwimmerStatsPanel stats={dashboard.stats} ranking={dashboard.ranking} />}
 
             {tab === 'equipos' && (
               <>

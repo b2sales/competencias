@@ -117,6 +117,7 @@ const routes: Route[] = [
 
   compile('GET', '/api/stats/competitions/:id', 'organizer', stats.competitionStats),
   compile('GET', '/api/stats/swimmers', 'organizer', stats.swimmersList),
+  compile('GET', '/api/stats/swimmers/ranking', 'organizer', stats.swimmersRanking),
   compile('GET', '/api/stats/swimmers/:dni', 'organizer', stats.swimmerDetail),
   compile('GET', '/api/stats/teams', 'organizer', stats.teamsStats),
 

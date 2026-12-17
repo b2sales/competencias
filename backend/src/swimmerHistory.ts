@@ -1,6 +1,9 @@
 import {
   POSTA_AMERICANA_EVENT_ID,
+  buildSwimmerStats,
   legTimeSummary,
+  type AgeCalculationMode,
+  type SwimmerStats,
   type Competition,
   type MeHistoryRow,
   type MeLeg,
@@ -107,6 +110,7 @@ export async function loadSwimmerHistory(dni: string): Promise<SwimmerHistory | 
       .sort((a, b) => a.legNumber - b.legNumber);
     for (const leg of mine) {
       legs.push({
+        competitionId: idFromPk(team.PK),
         competitionName: team.competitionName,
         competitionDate: team.competitionDate,
         teamName: team.teamName,
@@ -161,4 +165,50 @@ export async function loadSwimmerHistory(dni: string): Promise<SwimmerHistory | 
   });
 
   return { profile, registrations, history, personalBests, legs, legSummaries, teams, competitions };
+}
+
+/** Estadísticas del nadador (mejores tiempos, evolución, edad, postas) a partir de su historial. */
+export function buildStatsFromHistory(history: SwimmerHistory, today: string): SwimmerStats {
+  const ageModes: Record<string, AgeCalculationMode> = {};
+  for (const [id, competition] of history.competitions) {
+    if (competition) ageModes[id] = competition.ageCalculationMode;
+  }
+  const profile = history.profile;
+  return buildSwimmerStats({
+    birthDate: (profile?.birthDate as string | undefined) || null,
+    time50mFreeMs: (profile?.time50mFreeMs as number | null | undefined) ?? null,
+    today,
+    ageModes,
+    registrations: history.registrations
+      .filter((r) => r.competitionExists)
+      .map((r) => ({ competitionId: r.competitionId, competitionDate: r.competitionDate })),
+    legs: history.legs.map((l) => ({
+      competitionId: l.competitionId,
+      competitionName: l.competitionName,
+      competitionDate: l.competitionDate,
+      teamName: l.teamName,
+      legNumber: l.legNumber,
+      distanceMeters: l.distanceMeters,
+      timeMs: l.timeMs,
+    })),
+    individual: history.history.map((h) => ({
+      competitionId: h.competitionId,
+      competitionName: h.competitionName,
+      competitionDate: h.competitionDate,
+      eventId: h.eventId,
+      eventName: h.eventName,
+      status: h.status,
+      timeMs: h.timeMs,
+    })),
+    teams: history.teams.map((t) => ({
+      competitionId: t.competitionId,
+      competitionName: t.competitionName,
+      competitionDate: t.competitionDate,
+      status: t.status,
+      distanceMeters: t.distanceMeters,
+      manualPosition: t.manualPosition,
+      ageCategoryName: t.ageCategoryName,
+      teammates: t.teammates,
+    })),
+  });
 }

@@ -10,6 +10,7 @@ import {
   meProfileUpdateSchema,
   parseSwimTime,
   pickTodayCompetitions,
+  rankSwimmer,
   sortUpcoming,
   swimmerProfileInputSchema,
   todayART,
@@ -27,7 +28,8 @@ import { gsi, keys } from '../keys.js';
 import { loadCompetition, loadTeams, stripKeys } from '../domain.js';
 import { ApiError, conflict, forbidden, notFound, ok, tooManyRequests, unauthorized } from '../http.js';
 import { saveSwimmerProfile } from '../swimmerProfile.js';
-import { loadSwimmerHistory } from '../swimmerHistory.js';
+import { buildStatsFromHistory, loadSwimmerHistory } from '../swimmerHistory.js';
+import { loadRankingRows } from '../swimmerRanking.js';
 import { readSwimmer, updateSwimmerProfile, type SwimmerView } from './swimmers.js';
 import { loadLiveBoardPayload } from './schedule.js';
 import { isRegistrationOpen } from './public.js';
@@ -214,10 +216,11 @@ function toUpcoming(competition: Competition, registeredIds: Set<string>): MeUpc
 export async function getDashboard(ctx: Ctx) {
   const { account } = await requireAccount(ctx);
   const today = todayART();
-  const [history, profileView, competitionItems] = await Promise.all([
+  const [history, profileView, competitionItems, rankingData] = await Promise.all([
     loadSwimmerHistory(account.dni),
     readSwimmer(account.dni),
     queryGsi1(gsi.competitions),
+    loadRankingRows(today),
   ]);
   if (!history) throw notFound('No hay datos para tu DNI');
 
@@ -262,6 +265,8 @@ export async function getDashboard(ctx: Ctx) {
     legs: history.legs,
     legSummaries: history.legSummaries,
     teams: history.teams,
+    stats: buildStatsFromHistory(history, today),
+    ranking: rankSwimmer(rankingData.rows, account.dni),
     upcoming: upcomingCompetitions,
   };
   return ok(body);

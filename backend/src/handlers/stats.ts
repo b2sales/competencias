@@ -1,11 +1,13 @@
 import {
   dniSchema,
+  todayART,
   type Competition,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
 import { buildResultsView, loadCompetition, loadRegistrations, stripKeys } from '../domain.js';
 import { queryGsi1 } from '../db.js';
-import { loadSwimmerHistory } from '../swimmerHistory.js';
+import { buildStatsFromHistory, loadSwimmerHistory } from '../swimmerHistory.js';
+import { loadRankingRows } from '../swimmerRanking.js';
 import { gsi, prefixes } from '../keys.js';
 import { notFound, ok } from '../http.js';
 
@@ -89,6 +91,24 @@ export async function swimmerDetail({ params }: Ctx) {
     personalBests: history.personalBests,
     legs: history.legs,
     legSummaries: history.legSummaries,
+    stats: buildStatsFromHistory(history, todayART()),
+  });
+}
+
+/**
+ * Padrón con mejor y promedio de 50 m en pasadas de posta, edad actual y cantidad de pasadas.
+ * El cliente ubica a cada nadador con `rankSwimmer` (shared) sobre estas mismas filas.
+ */
+export async function swimmersRanking() {
+  const { swimmers, rows } = await loadRankingRows(todayART());
+  const byDni = new Map(rows.map((r) => [r.dni, r]));
+  return ok({
+    swimmers: swimmers.map((s) => ({
+      ...(byDni.get(s.dni) as NonNullable<ReturnType<typeof byDni.get>>),
+      firstName: s.firstName,
+      lastName: s.lastName,
+      birthDate: s.birthDate,
+    })),
   });
 }
 

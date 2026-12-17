@@ -10,3 +10,4 @@ export * from './timekeeperCode.js';
 export * from './heats.js';
 export * from './competitor.js';
 export * from './rounds.js';
+export * from './swimmerStats.js';

@@ -1,27 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { formatSwimTime, type Competition } from '@competencias/shared';
+import {
+  AGE_GROUPS,
+  MIN_PASSES_FOR_AVERAGE_RANKING,
+  formatSwimTime,
+  rankSwimmer,
+  type Competition,
+  type RankingRow,
+  type SwimmerStats,
+} from '@competencias/shared';
 import { api, errorMessage } from '../../api';
 import { Alert, Card, Field, Input, PageTitle, Select, Spinner, StatCard, Table, Td, Th } from '../../components/ui';
 import { formatDate, genderCategoryLabel, genderLabel, ordinal, typeLabel } from '../../format';
 import { StatsTab } from './tabs/StatsTab';
+import { SwimmerStatsPanel } from '../../components/SwimmerStatsPanel';
 
-interface SwimmerListItem {
-  dni: string;
+/** Nadador del padrón con su mejor y promedio de 50 m en pasadas de posta. */
+interface RankedSwimmer extends RankingRow {
   firstName: string;
   lastName: string;
-  gender: 'M' | 'F';
-  time50mFreeMs: number | null;
+  birthDate: string | null;
 }
 
 interface SwimmerDetail {
   profile: { dni: string; firstName: string; lastName: string; gender: 'M' | 'F'; birthDate: string; time50mFreeMs: number | null } | null;
-  registrations: { competitionId: string; competitionName: string; competitionDate: string; selectedEventIds: string[] }[];
-  history: { competitionName: string; competitionDate: string; eventId: string; eventName: string; status: string; timeMs: number | null; ageCategoryName: string | null }[];
-  personalBests: Record<string, number>;
-  legs: { competitionName: string; competitionDate: string; teamName: string; legNumber: number; roundNumber: number; distanceMeters: number; timeMs: number }[];
-  legSummaries: { distance: string; passes: number; best: number | null; worst: number | null; average: number | null }[];
+  stats: SwimmerStats;
 }
 
 interface TeamStatsPayload {
@@ -129,17 +132,21 @@ function CompetitionStatsSection() {
   );
 }
 
+type SwimmerSort = 'name' | 'best' | 'average' | 'passes';
+
 function SwimmerStats() {
-  const [swimmers, setSwimmers] = useState<SwimmerListItem[] | null>(null);
+  const [swimmers, setSwimmers] = useState<RankedSwimmer[] | null>(null);
   const [search, setSearch] = useState('');
+  const [gender, setGender] = useState('');
+  const [ageGroup, setAgeGroup] = useState('');
+  const [sort, setSort] = useState<SwimmerSort>('name');
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<SwimmerDetail | null>(null);
-  const [eventFilter, setEventFilter] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api
-      .get<{ swimmers: SwimmerListItem[] }>('/api/stats/swimmers')
+      .get<{ swimmers: RankedSwimmer[] }>('/api/stats/swimmers/ranking')
       .then((data) => setSwimmers(data.swimmers))
       .catch((err) => setError(errorMessage(err)));
   }, []);
@@ -149,32 +156,66 @@ function SwimmerStats() {
     setDetail(null);
     api
       .get<SwimmerDetail>(`/api/stats/swimmers/${selected}`)
-      .then((data) => {
-        setDetail(data);
-        setEventFilter('');
-      })
+      .then(setDetail)
       .catch((err) => setError(errorMessage(err)));
   }, [selected]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return (swimmers ?? []).filter((s) => !term || `${s.firstName} ${s.lastName} ${s.dni}`.toLowerCase().includes(term));
-  }, [swimmers, search]);
+    const group = AGE_GROUPS.find((g) => g.value === ageGroup) ?? null;
+    const rows = (swimmers ?? []).filter((s) => {
+      if (gender && s.gender !== gender) return false;
+      if (group && (s.age === null || s.age < group.min || s.age > group.max)) return false;
+      return !term || `${s.firstName} ${s.lastName} ${s.dni}`.toLowerCase().includes(term);
+    });
+    const byTime = (value: (s: RankedSwimmer) => number | null) => (a: RankedSwimmer, b: RankedSwimmer) =>
+      (value(a) ?? Infinity) - (value(b) ?? Infinity);
+    return rows.sort((a, b) => {
+      if (sort === 'best') return byTime((s) => s.best50Ms)(a, b);
+      if (sort === 'average') return byTime((s) => (s.passes50 >= MIN_PASSES_FOR_AVERAGE_RANKING ? s.average50Ms : null))(a, b);
+      if (sort === 'passes') return b.passes50 - a.passes50;
+      return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'es');
+    });
+  }, [swimmers, search, gender, ageGroup, sort]);
 
-  const eventIds = useMemo(() => [...new Set((detail?.history ?? []).map((h) => h.eventId))], [detail]);
-  const chartEvent = eventFilter || eventIds[0] || '';
-  const chartData = useMemo(() => {
-    const rows = (detail?.history ?? []).filter((h) => h.eventId === chartEvent && h.timeMs !== null && h.status === 'OK');
-    return rows.map((h) => ({ fecha: formatDate(h.competitionDate), tiempo: h.timeMs! / 1000, competencia: h.competitionName }));
-  }, [detail, chartEvent]);
+  const ranking = useMemo(() => (selected && swimmers ? rankSwimmer(swimmers, selected) : null), [swimmers, selected]);
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[320px_1fr]">
-      {error && <Alert>{error}</Alert>}
-      <Card title={`Nadadores (${swimmers?.length ?? 0})`}>
-        <Input placeholder="Buscar por nombre o DNI" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-3" />
+    <div className="grid gap-6 xl:grid-cols-[340px_1fr]">
+      {error && (
+        <div className="xl:col-span-2">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+      <Card title={`Nadadores (${filtered.length}${swimmers && filtered.length !== swimmers.length ? ` de ${swimmers.length}` : ''})`}>
+        <div className="mb-3 space-y-2">
+          <Input placeholder="Buscar por nombre o DNI" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <div className="grid grid-cols-2 gap-2">
+            <Select value={gender} onChange={(e) => setGender(e.target.value)}>
+              <option value="">Todos los sexos</option>
+              <option value="F">Femenino</option>
+              <option value="M">Masculino</option>
+            </Select>
+            <Select value={ageGroup} onChange={(e) => setAgeGroup(e.target.value)}>
+              <option value="">Todas las edades</option>
+              {AGE_GROUPS.map((g) => (
+                <option key={g.value} value={g.value}>
+                  {g.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <Select value={sort} onChange={(e) => setSort(e.target.value as SwimmerSort)}>
+            <option value="name">Ordenar por apellido</option>
+            <option value="best">Ordenar por mejor 50 m (pasadas)</option>
+            <option value="average">Ordenar por promedio de 50 m</option>
+            <option value="passes">Ordenar por cantidad de pasadas</option>
+          </Select>
+        </div>
         {!swimmers ? (
           <Spinner />
+        ) : filtered.length === 0 ? (
+          <p className="py-6 text-center text-sm text-slate-500">Ningún nadador coincide con los filtros.</p>
         ) : (
           <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto rounded-lg ring-1 ring-slate-200">
             {filtered.map((s) => (
@@ -188,7 +229,12 @@ function SwimmerStats() {
                     {s.lastName}, {s.firstName}
                   </span>
                   <span className="block text-xs text-slate-500">
-                    DNI {s.dni} · 50m {formatSwimTime(s.time50mFreeMs)}
+                    {s.age === null ? 'Sin edad' : `${s.age} años`} · {genderLabel(s.gender)} · DNI {s.dni}
+                  </span>
+                  <span className="block text-xs text-slate-500">
+                    {s.passes50 > 0
+                      ? `50 m: mejor ${formatSwimTime(s.best50Ms)} · prom. ${formatSwimTime(s.average50Ms)} · ${s.passes50} ${s.passes50 === 1 ? 'pasada' : 'pasadas'}`
+                      : 'Sin pasadas de 50 m'}
                   </span>
                 </button>
               </li>
@@ -197,165 +243,32 @@ function SwimmerStats() {
         )}
       </Card>
 
-      <div className="space-y-6">
-        {!selected && <Card><p className="py-10 text-center text-sm text-slate-500">Elegí un nadador para ver su historial.</p></Card>}
+      <div className="min-w-0 space-y-6">
+        {!selected && (
+          <Card>
+            <p className="py-10 text-center text-sm text-slate-500">Elegí un nadador para ver sus estadísticas.</p>
+          </Card>
+        )}
         {selected && !detail && <Spinner />}
         {detail && (
           <>
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-              <StatCard
-                label="Nadador"
-                value={detail.profile ? `${detail.profile.firstName} ${detail.profile.lastName}` : '—'}
-                hint={detail.profile ? `${genderLabel(detail.profile.gender)} · DNI ${detail.profile.dni}` : undefined}
-              />
-              <StatCard label="Competencias" value={detail.registrations.length} />
-              <StatCard label="Resultados" value={detail.history.length} />
-              <StatCard label="Pasadas en posta" value={detail.legs.length} />
-            </div>
-
-            <Card title="Mejores marcas personales">
-              {Object.keys(detail.personalBests).length === 0 ? (
-                <p className="text-sm text-slate-500">Todavía no hay tiempos oficiales.</p>
-              ) : (
-                <Table>
-                  <thead className="bg-slate-50">
-                    <tr>
-                      <Th>Prueba</Th>
-                      <Th>Mejor tiempo</Th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {Object.entries(detail.personalBests).map(([eventId, ms]) => (
-                      <tr key={eventId}>
-                        <Td>{detail.history.find((h) => h.eventId === eventId)?.eventName ?? eventId}</Td>
-                        <Td className="font-mono font-semibold">{formatSwimTime(ms)}</Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              )}
-            </Card>
-
-            <Card
-              title="Evolución de tiempos"
-              actions={
-                eventIds.length > 1 ? (
-                  <Select value={chartEvent} onChange={(e) => setEventFilter(e.target.value)} className="w-56">
-                    {eventIds.map((id) => (
-                      <option key={id} value={id}>
-                        {detail.history.find((h) => h.eventId === id)?.eventName ?? id}
-                      </option>
-                    ))}
-                  </Select>
-                ) : undefined
-              }
-            >
-              {chartData.length < 2 ? (
-                <p className="text-sm text-slate-500">Necesitás al menos dos competencias con tiempo para ver la evolución.</p>
-              ) : (
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chartData}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="fecha" tick={{ fontSize: 12 }} />
-                      <YAxis domain={['dataMin - 1', 'dataMax + 1']} tickFormatter={(v) => `${v.toFixed(1)}s`} />
-                      <Tooltip formatter={(v: number) => `${v.toFixed(2)} s`} labelFormatter={(label, payload) => `${label} · ${payload?.[0]?.payload?.competencia ?? ''}`} />
-                      <Legend />
-                      <Line type="monotone" dataKey="tiempo" name="Tiempo (s)" stroke="#0284c7" strokeWidth={2} dot />
-                    </LineChart>
-                  </ResponsiveContainer>
+            <Card>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900">
+                    {detail.profile ? `${detail.profile.firstName} ${detail.profile.lastName}` : `DNI ${selected}`}
+                  </h2>
+                  {detail.profile && (
+                    <p className="text-sm text-slate-500">
+                      {genderLabel(detail.profile.gender)} · DNI {detail.profile.dni}
+                      {detail.profile.birthDate ? ` · nació el ${formatDate(detail.profile.birthDate)}` : ''}
+                      {detail.stats.currentAge !== null ? ` · ${detail.stats.currentAge} años` : ''}
+                    </p>
+                  )}
                 </div>
-              )}
+              </div>
             </Card>
-
-            <Card title="Historial de competencias">
-              {detail.history.length === 0 ? (
-                <p className="text-sm text-slate-500">Sin resultados individuales cargados.</p>
-              ) : (
-                <Table>
-                  <thead className="bg-slate-50">
-                    <tr>
-                      <Th>Fecha</Th>
-                      <Th>Competencia</Th>
-                      <Th>Prueba</Th>
-                      <Th>Categoría</Th>
-                      <Th>Tiempo</Th>
-                      <Th>Estado</Th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {[...detail.history].reverse().map((h, i) => (
-                      <tr key={i}>
-                        <Td>{formatDate(h.competitionDate)}</Td>
-                        <Td>{h.competitionName}</Td>
-                        <Td>{h.eventName}</Td>
-                        <Td>{h.ageCategoryName ?? '—'}</Td>
-                        <Td className="font-mono">{formatSwimTime(h.timeMs)}</Td>
-                        <Td>{h.status}</Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              )}
-            </Card>
-
-            <Card title="Pasadas en posta (pasada por pasada)">
-              {detail.legSummaries.length === 0 ? (
-                <p className="text-sm text-slate-500">Sin pasadas cargadas.</p>
-              ) : (
-                <>
-                  <Table>
-                    <thead className="bg-slate-50">
-                      <tr>
-                        <Th>Distancia</Th>
-                        <Th>Pasadas</Th>
-                        <Th>Mejor</Th>
-                        <Th>Promedio</Th>
-                        <Th>Peor</Th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {detail.legSummaries.map((s) => (
-                        <tr key={s.distance}>
-                          <Td className="font-medium">{s.distance}</Td>
-                          <Td>{s.passes}</Td>
-                          <Td className="font-mono">{formatSwimTime(s.best)}</Td>
-                          <Td className="font-mono">{formatSwimTime(s.average)}</Td>
-                          <Td className="font-mono">{formatSwimTime(s.worst)}</Td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                  <details className="mt-4">
-                    <summary className="cursor-pointer text-sm text-brand-700">Ver cada pasada</summary>
-                    <Table>
-                      <thead className="bg-slate-50">
-                        <tr>
-                          <Th>Fecha</Th>
-                          <Th>Equipo</Th>
-                          <Th>Vuelta</Th>
-                          <Th>Pasada</Th>
-                          <Th>Distancia</Th>
-                          <Th>Tiempo</Th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {detail.legs.map((leg, i) => (
-                          <tr key={i}>
-                            <Td>{formatDate(leg.competitionDate)}</Td>
-                            <Td>{leg.teamName}</Td>
-                            <Td>{leg.roundNumber}</Td>
-                            <Td>{leg.legNumber}</Td>
-                            <Td>{leg.distanceMeters} m</Td>
-                            <Td className="font-mono">{formatSwimTime(leg.timeMs)}</Td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Table>
-                  </details>
-                </>
-              )}
-            </Card>
+            <SwimmerStatsPanel stats={detail.stats} ranking={ranking} />
           </>
         )}
       </div>
