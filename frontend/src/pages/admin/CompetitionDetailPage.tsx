@@ -21,10 +21,11 @@ interface TabGroup {
 }
 
 /**
- * Pestañas por etapas de la competencia. Programación y En vivo solo existen en la posta americana.
+ * Pestañas por etapas de la competencia. Programación y En vivo solo existen en la posta americana organizada
+ * por nosotros: una externa (pileta de terceros) no arma series ni carriles.
  */
 function tabGroups(competition: Competition | null): TabGroup[] {
-  const posta = competition?.type === 'POSTA_AMERICANA';
+  const posta = competition?.type === 'POSTA_AMERICANA' && !competition.external;
   return [
     {
       label: 'Preparación',
@@ -61,7 +62,9 @@ export function CompetitionDetailPage() {
   const requested = searchParams.get('tab') as TabKey | null;
   // Sin pestaña pedida: el día de la carrera de una posta americana se abre En vivo; si no, Afiche y QR.
   const defaultTab: TabKey =
-    competition?.type === 'POSTA_AMERICANA' && competition.date === todayART() ? 'envivo' : 'afiche';
+    competition?.type === 'POSTA_AMERICANA' && !competition.external && competition.date === todayART()
+      ? 'envivo'
+      : 'afiche';
   const tab: TabKey = requested && allTabs.some((t) => t.key === requested) ? requested : defaultTab;
   const [counts, setCounts] = useState<{
     registrations: number;
@@ -113,7 +116,7 @@ export function CompetitionDetailPage() {
         title={competition.name}
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
-            <span>{formatDate(competition.date)}</span>·<span>{competition.location}</span>·<span>{typeLabel(competition.type)}</span>
+            <span>{formatDate(competition.date)}</span>·<span>{competition.location}</span>·<span>{typeLabel(competition.type, competition.external)}</span>
             <Badge tone={competition.status === 'OPEN' ? 'green' : competition.status === 'CLOSED' ? 'amber' : 'slate'}>
               {statusLabel(competition.status)}
             </Badge>

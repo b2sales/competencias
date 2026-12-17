@@ -85,8 +85,17 @@ export const competitionInputSchema = z
     postaDurationMinutes: z.number().int().min(1).max(240).default(30),
     postaDefaultLegMeters: legDistanceSchema.default(50),
     events: z.array(competitionEventSchema).max(40).default([]),
+    /** Pileta de terceros: posta americana sin series ni carriles. */
+    external: z.boolean().optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.external && value.type !== 'POSTA_AMERICANA') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Una competencia externa es siempre posta americana',
+        path: ['external'],
+      });
+    }
     if (value.type === 'INDIVIDUAL_Y_POSTAS' && value.events.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

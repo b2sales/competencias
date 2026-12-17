@@ -6,12 +6,14 @@ import {
   parseSwimTime,
   roundForLeg,
   scheduledClock,
+  teamRoundState,
   swimmerForLeg,
   totalDistance,
   type LegDistance,
   type LiveTeamState,
   type PublicCompetition,
   type ResultStatus,
+  type TeamRoundState,
 } from '@competencias/shared';
 import { HttpError, api, errorMessage } from '../../api';
 import { Alert, Button, Card, Field, Input, Select, Spinner } from '../../components/ui';
@@ -69,6 +71,17 @@ interface LocalState {
   pendingSync: boolean;
   /** Largada (hora del servidor) de la serie a la que pertenece este estado. Si cambia, el estado local ya no sirve. */
   heatStartedAt?: number | null;
+}
+
+/**
+ * Ronda de una competencia externa: varios equipos que largan juntos. La pantalla de la ronda manda una señal de
+ * largada (misma hora para todos) y cada equipo le informa en qué estado está.
+ */
+export interface RoundHooks {
+  startSignal: { nonce: number; at: number } | null;
+  /** Se tocó "Iniciar carrera" en un equipo: la pantalla larga a todos los de la ronda. */
+  onStartRequest: () => void;
+  onState: (teamId: string, state: TeamRoundState) => void;
 }
 
 /** Serie programada que ya largó: el reloj sale de `startedAt` (hora del servidor) y no de un botón. */
@@ -431,7 +444,10 @@ export function TeacherTeamGate({
   compact = false,
   onExpand,
   sharedRealtime,
+  round,
 }: {
+  /** Ronda de una competencia externa (largada grupal). */
+  round?: RoundHooks;
   competition: PublicCompetition;
   team: ViewTeam;
   paths: Paths;
@@ -498,6 +514,12 @@ export function TeacherTeamGate({
   /* ------- Serie programada: esperar la largada y derivar el reloj de `startedAt` ------- */
 
   const isWrite = claim?.response.mode === 'write';
+  // En una ronda, un equipo que cronometra otra persona avisa que está en solo lectura (no entra en la largada grupal).
+  const claimMode = claim?.response.mode;
+  useEffect(() => {
+    if (claimMode === 'readonly') round?.onState(team.id, 'readonly');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claimMode]);
   const [heatInfo, setHeatInfo] = useState<HeatPayload | null>(null);
   // Largada para la que ya se cargaron los datos frescos del servidor.
   const [freshFor, setFreshFor] = useState<number | null>(null);
@@ -674,6 +696,7 @@ export function TeacherTeamGate({
           compact={compact}
           lane={scheduledHeat?.lane ?? team.schedule?.lane ?? null}
           onExpand={onExpand}
+          round={round}
         />
       </>
     );
@@ -934,7 +957,9 @@ function TeamStopwatch({
   compact = false,
   lane = null,
   onExpand,
+  round,
 }: {
+  round?: RoundHooks;
   /** Vista de tarjeta (varios carriles a la vez). Cambiarla no reinicia el cronómetro ni la reserva. */
   compact?: boolean;
   lane?: number | null;
@@ -1184,12 +1209,39 @@ function TeamStopwatch({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeUp]);
 
-  function startLeg() {
+  function startLeg(at: number = Date.now()) {
     if (!currentMember || locked || running || timeUp) return;
     setError(null);
     setMessage(null);
-    commit({ ...local, legStartedAt: Date.now(), postaStartedAt: local.postaStartedAt ?? Date.now() }, false);
+    commit({ ...local, legStartedAt: at, postaStartedAt: local.postaStartedAt ?? at }, false);
   }
+
+  /** Equipo que todavía no largó: en una ronda, su botón de inicio larga a todos los equipos juntos. */
+  const neverStarted = completed === 0 && !local.postaStartedAt && !running && !locked;
+  const startAction = round && neverStarted ? round.onStartRequest : () => startLeg();
+
+  // Informa a la pantalla de la ronda en qué estado está este equipo.
+  const roundStateRef = useRef(round?.onState);
+  roundStateRef.current = round?.onState;
+  const myRoundState = teamRoundState({ closed: local.closed, started: !neverStarted && !local.closed });
+  useEffect(() => {
+    if (readOnly) return;
+    roundStateRef.current?.(team.id, myRoundState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myRoundState, readOnly]);
+
+  // Largada grupal: la señal trae la hora común. Solo responden los equipos que todavía no largaron.
+  const seenSignal = useRef(round?.startSignal?.nonce ?? 0);
+  useEffect(() => {
+    const signal = round?.startSignal;
+    if (!signal || signal.nonce === seenSignal.current) return;
+    seenSignal.current = signal.nonce;
+    const current = localRef.current;
+    if (readOnly || current.closed || current.legStartedAt !== null || current.legs.length > 0 || current.postaStartedAt) return;
+    if (!currentMember) return;
+    commit({ ...current, legStartedAt: signal.at, postaStartedAt: signal.at }, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [round?.startSignal?.nonce]);
 
   function finishLeg() {
     if (!running || !currentMember || local.legStartedAt === null || timeUp) return;
@@ -1325,7 +1377,7 @@ function TeamStopwatch({
           canUndo={local.legs.length > 0 && !locked && !(running && !schedule)}
           syncText={saving ? 'Guardando…' : local.pendingSync ? 'Pendiente de envío (sin conexión)' : 'Todo guardado'}
           pendingSync={local.pendingSync}
-          onStart={startLeg}
+          onStart={startAction}
           onArrive={finishLeg}
           onUndo={undoLeg}
           onExpand={() => onExpand?.()}
@@ -1465,7 +1517,7 @@ function TeamStopwatch({
             ) : (
               <button
                 type="button"
-                onClick={startLeg}
+                onClick={startAction}
                 className="w-full rounded-2xl bg-emerald-600 py-6 text-2xl font-extrabold text-white shadow-lg active:scale-[0.99]"
               >
                 {completed === 0 ? '▶ Iniciar carrera' : '▶ Reanudar pasada'}

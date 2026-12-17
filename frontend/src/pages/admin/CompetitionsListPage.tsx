@@ -113,7 +113,7 @@ export function CompetitionsListPage() {
                     </Badge>
                   </div>
                   <p className="mt-1 text-xs text-slate-500">
-                    {formatDate(competition.date)} · {typeLabel(competition.type)}
+                    {formatDate(competition.date)} · {typeLabel(competition.type, competition.external)}
                   </p>
                   {competition.counts && (
                     <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
@@ -178,7 +178,7 @@ export function CompetitionsListPage() {
                         </Link>
                       </Td>
                       <Td>{formatDate(competition.date)}</Td>
-                      <Td>{typeLabel(competition.type)}</Td>
+                      <Td>{typeLabel(competition.type, competition.external)}</Td>
                       <Td className="font-medium">{competition.counts?.registrations ?? 0}</Td>
                       <Td className="font-medium">{competition.counts?.teams ?? 0}</Td>
                       <Td>

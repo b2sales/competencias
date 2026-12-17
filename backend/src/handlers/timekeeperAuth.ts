@@ -79,8 +79,9 @@ export async function login({ body, sourceIp }: Ctx) {
     lastName: input.lastName,
   };
   const issued = await issueTimekeeperSession(session, competition.date);
-  // El código solo da entrada: la persona queda como solicitud pendiente hasta que el organizador la apruebe.
-  const approval = await getApprovalStatus(competition.id, session, now);
+  // El código solo da entrada: la persona queda como solicitud pendiente hasta que el organizador la apruebe
+  // (en una competencia externa se aprueba sola).
+  const approval = await getApprovalStatus(competition.id, session, now, Boolean(competition.external));
 
   return ok({
     token: issued.token,
@@ -92,6 +93,7 @@ export async function login({ body, sourceIp }: Ctx) {
       name: competition.name,
       date: competition.date,
       location: competition.location,
+      external: Boolean(competition.external),
     },
   });
 }

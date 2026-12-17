@@ -17,6 +17,7 @@ import { PublicLivePage } from './pages/public/PublicLivePage';
 import { TeacherLoginPage } from './pages/timekeeper/TeacherLoginPage';
 import { TeacherHomePage } from './pages/timekeeper/TeacherHomePage';
 import { MyLanesPage } from './pages/timekeeper/MyLanesPage';
+import { ExternalRoundPage } from './pages/timekeeper/ExternalRoundPage';
 import { ApprovalGate } from './pages/timekeeper/ApprovalGate';
 import { CompetitorLoginPage } from './pages/competitor/CompetitorLoginPage';
 import { CompetitorLinkPage } from './pages/competitor/CompetitorLinkPage';
@@ -139,6 +140,14 @@ export default function App() {
         element={
           <RequireTeacher>
             <MyLanesPage />
+          </RequireTeacher>
+        }
+      />
+      <Route
+        path="/profesor/competencias/:id/equipos"
+        element={
+          <RequireTeacher>
+            <ExternalRoundPage />
           </RequireTeacher>
         }
       />

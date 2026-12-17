@@ -101,7 +101,7 @@ export function PosterTab({ competition, onSaved }: { competition: Competition; 
                 <p className="mt-2 text-[13pt] text-slate-700">
                   {formatDate(competition.date)} · {competition.location}
                 </p>
-                <p className="text-[11pt] text-brand-700">{typeLabel(competition.type)}</p>
+                <p className="text-[11pt] text-brand-700">{typeLabel(competition.type, competition.external)}</p>
               </div>
             </div>
             <div className="brand-band mt-4 h-[3mm] rounded-full" />

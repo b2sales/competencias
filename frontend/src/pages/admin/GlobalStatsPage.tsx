@@ -26,6 +26,7 @@ interface SwimmerDetail {
 
 interface TeamStatsPayload {
   teams: {
+    external?: boolean;
     competitionName: string;
     competitionDate: string;
     teamName: string;
@@ -108,7 +109,7 @@ function CompetitionStatsSection() {
               <Select value={current.id} onChange={(e) => setSelectedId(e.target.value)}>
                 {competitions.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {formatDate(c.date)} · {c.name} ({typeLabel(c.type)})
+                    {formatDate(c.date)} · {c.name} ({typeLabel(c.type, c.external)})
                   </option>
                 ))}
               </Select>
@@ -366,14 +367,16 @@ function TeamStats() {
   const [data, setData] = useState<TeamStatsPayload | null>(null);
   const [gender, setGender] = useState('');
   const [category, setCategory] = useState('');
+  // Las competencias externas (piletas de terceros) cuentan por defecto.
+  const [includeExternal, setIncludeExternal] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api
-      .get<TeamStatsPayload>('/api/stats/teams')
+      .get<TeamStatsPayload>(`/api/stats/teams${includeExternal ? '' : '?externas=0'}`)
       .then(setData)
       .catch((err) => setError(errorMessage(err)));
-  }, []);
+  }, [includeExternal]);
 
   const categories = useMemo(() => [...new Set((data?.teams ?? []).map((t) => t.ageCategoryName))].sort(), [data]);
   const rows = useMemo(
@@ -389,6 +392,10 @@ function TeamStats() {
 
   return (
     <div className="space-y-6">
+      <label className="flex items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={includeExternal} onChange={(e) => setIncludeExternal(e.target.checked)} />
+        Incluir competencias externas (piletas de terceros)
+      </label>
       {data.podiums && (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <StatCard label="1° puestos" value={data.podiums.first} />
@@ -474,7 +481,10 @@ function TeamStats() {
               {rows.map((t, i) => (
                 <tr key={i} className="align-top">
                   <Td>{formatDate(t.competitionDate)}</Td>
-                  <Td>{t.competitionName}</Td>
+                  <Td>
+                    {t.competitionName}
+                    {t.external && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Externa</span>}
+                  </Td>
                   <Td className="font-medium">{t.teamName}</Td>
                   <Td className="whitespace-normal text-xs">{t.members.join(', ')}</Td>
                   <Td>{t.ageCategoryName}</Td>

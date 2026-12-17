@@ -28,14 +28,21 @@ function cacheKey(competitionId: string, sessionId: string): string {
   return `${competitionId}|${sessionId}`;
 }
 
+/** Estado con el que se crea la solicitud de una sesión nueva: una competencia externa aprueba sola. */
+export function initialApprovalStatus(competition: { external?: boolean } | null | undefined): TimekeeperApprovalStatus {
+  return competition?.external ? 'APPROVED' : 'PENDING';
+}
+
 /**
  * Estado de la sesión. Si todavía no hay registro (por ejemplo, sesiones anteriores a esta función)
- * lo crea como PENDING, así el organizador la ve en la lista.
+ * lo crea como PENDING, así el organizador la ve en la lista. En una competencia externa (`autoApprove`)
+ * se crea como APPROVED; si el organizador la revoca después, sigue revocada.
  */
 export async function getApprovalStatus(
   competitionId: string,
   session: TimekeeperSession,
   now: number = Date.now(),
+  autoApprove = false,
 ): Promise<TimekeeperApprovalStatus> {
   const ck = cacheKey(competitionId, session.sessionId);
   const cached = cache.get(ck);
@@ -44,6 +51,7 @@ export async function getApprovalStatus(
   const k = keys.timekeeperApproval(competitionId, session.sessionId);
   let item = await getItem(k.PK, k.SK);
   if (!item) {
+    const initial = initialApprovalStatus({ external: autoApprove });
     const created = await putItemIf(
       {
         ...k,
@@ -51,12 +59,13 @@ export async function getApprovalStatus(
         sessionId: session.sessionId,
         firstName: session.firstName,
         lastName: session.lastName,
-        status: 'PENDING',
+        status: initial,
         requestedAt: new Date(now).toISOString(),
+        ...(initial === 'APPROVED' ? { decidedAt: new Date(now).toISOString() } : {}),
       },
       'attribute_not_exists(PK)',
     );
-    item = created ? { PK: k.PK, SK: k.SK, status: 'PENDING' } : await getItem(k.PK, k.SK);
+    item = created ? { PK: k.PK, SK: k.SK, status: initial } : await getItem(k.PK, k.SK);
   }
   const status = ((item?.status as TimekeeperApprovalStatus | undefined) ?? 'PENDING');
   cache.set(ck, { status, at: now });
@@ -64,8 +73,12 @@ export async function getApprovalStatus(
 }
 
 /** Exige que el organizador haya aprobado a esta sesión; si no, responde 403. */
-export async function assertApproved(competitionId: string, session: TimekeeperSession): Promise<void> {
-  const status = await getApprovalStatus(competitionId, session);
+export async function assertApproved(
+  competitionId: string,
+  session: TimekeeperSession,
+  autoApprove = false,
+): Promise<void> {
+  const status = await getApprovalStatus(competitionId, session, Date.now(), autoApprove);
   if (!canTimekeep(status)) throw forbidden(approvalMessage(status));
 }
 

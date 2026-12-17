@@ -128,7 +128,23 @@ export function CompetitionFormPage() {
       </Card>
 
       <Card title="Modalidad">
-        <div className="mb-4 grid gap-3 md:grid-cols-2">
+        <label className="mb-4 flex cursor-pointer items-start gap-3 rounded-xl bg-amber-50 p-4 ring-1 ring-amber-200">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={Boolean(draft.external)}
+            disabled={isEdit && draft.type !== 'POSTA_AMERICANA'}
+            onChange={(e) => setDraft((prev) => (prev ? { ...prev, external: e.target.checked, type: e.target.checked ? 'POSTA_AMERICANA' : prev.type } : prev))}
+          />
+          <span>
+            <span className="font-semibold">Competencia externa (pileta de terceros)</span>
+            <span className="mt-1 block text-xs text-slate-600">
+              Se arma igual que una posta americana (inscripción con QR, categorías, equipos), pero sin series ni carriles ni
+              largada central. Los cronometristas entran con un link, eligen uno o más equipos y largan a mano.
+            </span>
+          </span>
+        </label>
+        <div className={`mb-4 grid gap-3 md:grid-cols-2 ${draft.external ? 'hidden' : ''}`}>
           <label className={`cursor-pointer rounded-xl p-4 ring-1 ${draft.type === 'POSTA_AMERICANA' ? 'bg-brand-50 ring-brand-400' : 'ring-slate-200'}`}>
             <input type="radio" className="mr-2" checked={draft.type === 'POSTA_AMERICANA'} onChange={() => set('type', 'POSTA_AMERICANA')} />
             <span className="font-semibold">Posta americana</span>

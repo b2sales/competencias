@@ -574,6 +574,7 @@ export async function saveTeamLegs(
     members: team.members.map(memberSummary),
     competitionName: competition.name,
     competitionDate: competition.date,
+    competitionExternal: Boolean(competition.external),
     postaDistanceMeters: posta.legMeters,
     GSI1PK: 'TEAM_RESULTS',
     GSI1SK: `RES#${competition.date}#${competition.id}#${team.eventId}#${team.id}`,

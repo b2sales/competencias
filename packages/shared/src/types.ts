@@ -58,6 +58,11 @@ export interface Competition {
   events: CompetitionEvent[];
   /** Cantidad de carriles de la pileta para armar series (solo posta americana; por defecto 5). */
   laneCount?: number;
+  /**
+   * Competencia en una pileta de terceros: se arma como una posta americana (inscripción, categorías, equipos)
+   * pero sin series ni carriles. Los cronometristas eligen qué equipos cronometrar y largan a mano.
+   */
+  external?: boolean;
   /** Código de ingreso de cronometristas (ej. POST482150). Solo lo ve el organizador. */
   timekeeperCode?: string;
   createdAt: string;

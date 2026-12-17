@@ -48,7 +48,7 @@ export async function assertTimekeeperAccess(
   session: TimekeeperSession,
 ): Promise<Competition> {
   const competition = await assertTimekeeperSession(competitionId, session);
-  await assertApproved(competition.id, session);
+  await assertApproved(competition.id, session, Boolean(competition.external));
   return competition;
 }
 
@@ -76,7 +76,7 @@ function timekeeperInfo(session: TimekeeperSession): TimekeeperInfo {
 /** Estado de la solicitud de ingreso: el celular espera acá hasta que el organizador apruebe. */
 export async function teacherApproval({ params, timekeeper }: Ctx) {
   const competition = await assertTimekeeperSession(params.id, timekeeper!);
-  const status = await getApprovalStatus(competition.id, timekeeper!);
+  const status = await getApprovalStatus(competition.id, timekeeper!, Date.now(), Boolean(competition.external));
   const teamIds = status === 'APPROVED' ? await assignedTeamIds(competition.id, timekeeper!.sessionId) : [];
   return ok({ status, teamIds });
 }
@@ -151,7 +151,8 @@ export async function organizerHeat({ params }: Ctx) {
 
 async function heatInfoForTeam(competition: Competition, teamId: string) {
   await loadTeam(competition.id, teamId);
-  const heats = competition.type === 'POSTA_AMERICANA' ? await loadHeats(competition.id) : [];
+  // Una externa no arma series: cada equipo se cronometra a mano.
+  const heats = competition.type === 'POSTA_AMERICANA' && !competition.external ? await loadHeats(competition.id) : [];
   return ok(describeTeamHeat(competition.type, heats, teamId, Date.now()));
 }
 

@@ -365,7 +365,7 @@ export function CompetitorHomePage() {
                           {formatDate(competition.date)} · {competition.location}
                         </p>
                         <p className="text-xs text-slate-500">
-                          {typeLabel(competition.type)} · inscripción hasta {formatDate(competition.registrationDeadline)}
+                          {typeLabel(competition.type, competition.external)} · inscripción hasta {formatDate(competition.registrationDeadline)}
                         </p>
                       </div>
                       {competition.registered ? (

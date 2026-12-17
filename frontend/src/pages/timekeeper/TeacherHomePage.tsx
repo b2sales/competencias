@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../../api';
 import { Alert, Badge, Button, Card, Spinner } from '../../components/ui';
 import { SessionBanner } from '../../components/SessionBanner';
@@ -76,6 +76,11 @@ export function TeacherHomePage() {
     navigate('/profesor/ingresar', { replace: true });
   }
 
+  // En una competencia externa no hay series ni carriles asignados: se eligen los equipos en la pantalla de la ronda.
+  if (view?.competition.external) {
+    return <Navigate to={`/profesor/competencias/${view.competition.id}/equipos`} replace />;
+  }
+
   const lockByTeam = new Map(locks.map((l) => [l.teamId, l]));
   const assignmentByTeam = new Map(assignments.map((a) => [a.teamId, a]));
   const myLanes = assignments.filter((a) => a.sessionId === session?.sessionId);
@@ -125,7 +130,7 @@ export function TeacherHomePage() {
               <p className="text-sm text-slate-500">
                 {formatDate(view.competition.date)} · {view.competition.location}
               </p>
-              <p className="mt-1 text-xs text-slate-500">{typeLabel(view.competition.type)}</p>
+              <p className="mt-1 text-xs text-slate-500">{typeLabel(view.competition.type, view.competition.external)}</p>
             </Card>
 
             {myLanes.length > 0 && (

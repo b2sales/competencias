@@ -92,10 +92,17 @@ export async function swimmerDetail({ params }: Ctx) {
   });
 }
 
-/** Ranking histórico de equipos con promedios por categoría de posta y rama. */
-export async function teamsStats() {
-  const items = await queryGsi1(gsi.teamResults, prefixes.result);
+/**
+ * Ranking histórico de equipos con promedios por categoría de posta y rama.
+ * Las competencias externas (piletas de terceros) cuentan por defecto; `?externas=0` las excluye.
+ */
+export async function teamsStats({ query }: Ctx) {
+  const includeExternal = query.externas !== '0';
+  const items = (await queryGsi1(gsi.teamResults, prefixes.result)).filter(
+    (item) => includeExternal || !item.competitionExternal,
+  );
   const rows = items.map((item) => ({
+    external: Boolean(item.competitionExternal),
     competitionName: item.competitionName as string,
     competitionDate: item.competitionDate as string,
     teamName: item.teamName as string,

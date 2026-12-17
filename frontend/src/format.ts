@@ -6,8 +6,9 @@ export function formatDate(iso: string | undefined | null): string {
   return d && m && y ? `${d}/${m}/${y}` : iso;
 }
 
-export function typeLabel(type: CompetitionType): string {
-  return type === 'POSTA_AMERICANA' ? 'Posta americana' : 'Individuales + postas';
+export function typeLabel(type: CompetitionType, external?: boolean): string {
+  if (type === 'POSTA_AMERICANA') return external ? 'Posta americana · Externa' : 'Posta americana';
+  return 'Individuales + postas';
 }
 
 export function statusLabel(status: CompetitionStatus): string {

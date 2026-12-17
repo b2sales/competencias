@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Competition, Team, TimekeeperRequest } from '@competencias/shared';
 import { api, errorMessage } from '../../../api';
 import { Alert, Badge, Button, Card, Spinner } from '../../../components/ui';
+import { TimekeeperLinkCard } from '../components/TimekeeperLinkCard';
 import { personName, scheduleLabel, type TeamLockInfo, type ViewPayload, type ViewTeam } from '../../timekeeper/types';
 
 const LOCKS_REFRESH_MS = 10_000;
@@ -200,6 +201,8 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
       {error && <Alert>{error}</Alert>}
       {message && <Alert tone="green">{message}</Alert>}
 
+      {competition.external && <TimekeeperLinkCard code={code} competitionName={competition.name} />}
+
       <Card
         title="Código de ingreso de cronometristas"
         actions={
@@ -226,9 +229,13 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
             desde su celular.
           </li>
           <li>Escribe el código (no distingue mayúsculas) y su nombre y apellido. No necesita mail ni cuenta.</li>
-          <li>El código solo da entrada: vos tenés que aprobar a cada persona (más abajo) para que pueda cronometrar.</li>
           <li>
-            Elige el equipo (carril) que va a cronometrar. Su nombre queda registrado junto a los tiempos. Si otra persona ya lo cronometra,
+            {competition.external
+              ? 'En una competencia externa quien entra con el código queda aprobado en el momento. Podés quitarle el acceso más abajo.'
+              : 'El código solo da entrada: vos tenés que aprobar a cada persona (más abajo) para que pueda cronometrar.'}
+          </li>
+          <li>
+            {competition.external ? 'Elige uno o más equipos y los cronometra juntos.' : 'Elige el equipo (carril) que va a cronometrar.'} Su nombre queda registrado junto a los tiempos. Si otra persona ya lo cronometra,
             ve lo mismo en solo lectura.
           </li>
         </ol>
@@ -257,7 +264,7 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
                     ))}
                 </div>
                 <div className="flex gap-2">
-                  {request.status === 'APPROVED' && (
+                  {request.status === 'APPROVED' && !competition.external && (
                     <Button size="sm" variant="secondary" onClick={() => openAssign(request)}>
                       Carriles{request.teamIds.length > 0 ? ` (${request.teamIds.length})` : ''}
                     </Button>

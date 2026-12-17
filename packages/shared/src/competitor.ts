@@ -111,6 +111,8 @@ export interface MeUpcomingCompetition {
   registrationDeadline: string;
   registrationOpen: boolean;
   registered: boolean;
+  /** Pileta de terceros. */
+  external?: boolean;
 }
 
 export interface MeParticipation {

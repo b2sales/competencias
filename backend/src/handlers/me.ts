@@ -207,6 +207,7 @@ function toUpcoming(competition: Competition, registeredIds: Set<string>): MeUpc
     registrationDeadline: competition.registrationDeadline,
     registrationOpen: isRegistrationOpen(competition),
     registered: registeredIds.has(competition.id),
+    external: Boolean(competition.external),
   };
 }
 

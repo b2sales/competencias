@@ -225,7 +225,7 @@ export function InscripcionPage() {
         <p className="mt-1 text-sm text-slate-600">
           {formatDate(competition.date)} · {competition.location}
         </p>
-        <p className="text-sm text-slate-600">{typeLabel(competition.type)}</p>
+        <p className="text-sm text-slate-600">{typeLabel(competition.type, competition.external)}</p>
         {competition.description && <p className="mt-3 text-sm text-slate-700">{competition.description}</p>}
         {competition.posterHtml && (
           <div className="poster-body mt-4 border-t border-slate-200 pt-4 text-sm" dangerouslySetInnerHTML={{ __html: sanitizePosterHtml(competition.posterHtml) }} />
