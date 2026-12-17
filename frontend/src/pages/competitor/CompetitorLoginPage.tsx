@@ -74,7 +74,9 @@ export function CompetitorLoginPage() {
     let active = true;
     const goIfSignedIn = () =>
       currentAccountKind().then((kind) => {
-        if (active && kind !== 'none') navigate(from, { replace: true });
+        if (!active || kind === 'none') return;
+        // Organizador: al panel de administración, no al de competidor (no se vincula a un DNI).
+        navigate(kind === 'organizer' ? '/admin' : from, { replace: true });
       });
     void goIfSignedIn();
     const stop = Hub.listen('auth', ({ payload }) => {
@@ -113,7 +115,8 @@ export function CompetitorLoginPage() {
     await signOut().catch(() => undefined);
     const result = await signIn({ username: email.trim(), password });
     if (result.isSignedIn) {
-      navigate(from, { replace: true });
+      const kind = await currentAccountKind({ refreshIfNoGroup: true });
+      navigate(kind === 'organizer' ? '/admin' : from, { replace: true });
       return;
     }
     if (result.nextStep.signInStep === 'CONFIRM_SIGN_UP') {

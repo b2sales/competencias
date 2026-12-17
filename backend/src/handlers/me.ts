@@ -27,6 +27,7 @@ import { getItem, incrementField, putItem, putItemIf, queryGsi1, updateFieldsIf 
 import { gsi, keys } from '../keys.js';
 import { loadCompetition, loadTeams, stripKeys } from '../domain.js';
 import { ApiError, conflict, forbidden, notFound, ok, tooManyRequests, unauthorized } from '../http.js';
+import { isOrganizer } from '../groups.js';
 import { saveSwimmerProfile } from '../swimmerProfile.js';
 import { buildStatsFromHistory, loadSwimmerHistory } from '../swimmerHistory.js';
 import { loadRankingRows } from '../swimmerRanking.js';
@@ -34,6 +35,15 @@ import { readSwimmer, updateSwimmerProfile, type SwimmerView } from './swimmers.
 import { loadLiveBoardPayload } from './schedule.js';
 import { isRegistrationOpen } from './public.js';
 import { issueTicket } from '../realtime.js';
+
+/** Las cuentas de organizador no se vinculan a un DNI de competidor. */
+export function assertCompetitorLinkAllowed(claims: Record<string, unknown> | undefined): void {
+  if (isOrganizer(claims)) {
+    throw forbidden(
+      'Esta cuenta es de organizador y no se puede vincular a un DNI. Para competir, creá o usá otra cuenta (mail o Google).',
+    );
+  }
+}
 
 /** Panel del competidor: cuenta de Cognito vinculada a un DNI del padrón de nadadores. */
 
@@ -132,6 +142,7 @@ async function knownBirthDate(dni: string): Promise<string | null> {
  * Una cuenta por DNI y un DNI por cuenta.
  */
 export async function linkAccount(ctx: Ctx) {
+  assertCompetitorLinkAllowed(ctx.claims);
   const sub = subOf(ctx);
   if (await loadAccount(sub)) throw conflict('Tu cuenta ya está vinculada a un DNI');
 

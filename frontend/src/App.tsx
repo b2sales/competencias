@@ -43,7 +43,7 @@ function RequireOrganizer({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/** Protege el panel del competidor: cualquier cuenta con sesión (la vinculación al DNI se resuelve adentro). */
+/** Protege el panel del competidor: sesión de Cognito sin el grupo de organizadores (la vinculación al DNI se resuelve adentro). */
 function RequireCompetitor({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [kind, setKind] = useState<AccountKind | 'checking'>('checking');
@@ -58,6 +58,8 @@ function RequireCompetitor({ children }: { children: ReactNode }) {
 
   if (kind === 'checking') return <Spinner label="Verificando sesión…" />;
   if (kind === 'none') return <Navigate to="/competidor/ingresar" replace state={{ from: location.pathname }} />;
+  // Una cuenta de organizador no entra al panel del competidor (evita vincular un DNI por error).
+  if (kind === 'organizer') return <Navigate to="/admin" replace />;
   return <>{children}</>;
 }
 

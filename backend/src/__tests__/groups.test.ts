@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { groupsFromClaims, isOrganizer } from '../groups.js';
+import { assertCompetitorLinkAllowed } from '../handlers/me.js';
+import { ApiError } from '../http.js';
 import { shouldDeliver } from '../realtime.js';
 
 describe('grupos de Cognito en los claims', () => {
@@ -29,6 +31,25 @@ describe('grupos de Cognito en los claims', () => {
     expect(isOrganizer({ 'cognito:groups': '[no-organizadores]' })).toBe(false);
     expect(isOrganizer({ sub: 'abc', email: 'x@y.com' })).toBe(false);
     expect(isOrganizer(undefined)).toBe(false);
+  });
+});
+
+describe('vincular DNI como competidor', () => {
+  it('rechaza una cuenta de organizador', () => {
+    expect(() => assertCompetitorLinkAllowed({ 'cognito:groups': '[organizadores]', sub: 'admin' })).toThrow(ApiError);
+    try {
+      assertCompetitorLinkAllowed({ 'cognito:groups': '[organizadores]' });
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(403);
+      expect((err as ApiError).message).toMatch(/organizador/i);
+    }
+  });
+
+  it('permite una cuenta sin el grupo de organizadores', () => {
+    expect(() => assertCompetitorLinkAllowed({ 'cognito:groups': '[]', sub: 'comp' })).not.toThrow();
+    expect(() => assertCompetitorLinkAllowed({ sub: 'comp', email: 'a@b.com' })).not.toThrow();
+    expect(() => assertCompetitorLinkAllowed(undefined)).not.toThrow();
   });
 });
 
