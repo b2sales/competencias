@@ -61,6 +61,7 @@ export class CompetenciasStack extends cdk.Stack {
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       timeToLiveAttribute: 'ttl',
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      deletionProtection: true,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
     table.addGlobalSecondaryIndex({
