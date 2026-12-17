@@ -2,6 +2,7 @@ import type { LiveTeamState } from '@competencias/shared';
 import { deleteItem, getItem, putItem, putItemIf, queryPartition } from './db.js';
 import { keys, prefixes } from './keys.js';
 import { conflict } from './http.js';
+import { blockingAssignee, loadAssignments } from './timekeeperApproval.js';
 import type { TimekeeperSession } from './auth.js';
 import {
   EMPTY_LIVE,
@@ -81,6 +82,11 @@ export async function claimTeam(
   options: { force?: boolean; live?: LiveTeamState; now?: number } = {},
 ): Promise<ClaimResult> {
   const now = options.now ?? Date.now();
+  // Equipo asignado a otra persona: solo ella (o el organizador) lo cronometra; el resto lo mira.
+  const owner = blockingAssignee(await loadAssignments(compId, now), teamId, session.sessionId);
+  if (owner) {
+    return { mode: 'readonly', holder: { firstName: owner.firstName, lastName: owner.lastName }, serverNow: now };
+  }
   const k = keys.teamLock(compId, teamId);
   const current = await loadLock(compId, teamId);
   const force = effectiveForce(current, now, options.force);

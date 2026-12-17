@@ -1,5 +1,6 @@
 import {
   claimSchema,
+  timekeeperTeamsSchema,
   findHeatOfTeam,
   isTimekeepingWindowOpen,
   liveStateSchema,
@@ -7,7 +8,7 @@ import {
   type TimekeeperInfo,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
-import { loadCompetition, loadTeam, stripKeys } from '../domain.js';
+import { loadCompetition, loadTeam, loadTeams, stripKeys } from '../domain.js';
 import { getItem } from '../db.js';
 import { keys } from '../keys.js';
 import { conflict, forbidden, noContent, ok } from '../http.js';
@@ -28,9 +29,12 @@ import { loadHeats } from '../heats.js';
 import { issueTicket, publish } from '../realtime.js';
 import {
   assertApproved,
+  assignTeams,
+  assignedTeamIds,
   decideApproval,
   getApprovalStatus,
   listTimekeeperRequests,
+  loadAssignments,
 } from '../timekeeperApproval.js';
 
 /**
@@ -73,7 +77,8 @@ function timekeeperInfo(session: TimekeeperSession): TimekeeperInfo {
 export async function teacherApproval({ params, timekeeper }: Ctx) {
   const competition = await assertTimekeeperSession(params.id, timekeeper!);
   const status = await getApprovalStatus(competition.id, timekeeper!);
-  return ok({ status });
+  const teamIds = status === 'APPROVED' ? await assignedTeamIds(competition.id, timekeeper!.sessionId) : [];
+  return ok({ status, teamIds });
 }
 
 export async function teacherView({ params, timekeeper }: Ctx) {
@@ -85,7 +90,13 @@ export async function teacherView({ params, timekeeper }: Ctx) {
 export async function teacherLocks({ params, timekeeper }: Ctx) {
   await assertTimekeeperAccess(params.id, timekeeper!);
   const locks = await loadActiveLocks(params.id);
-  return ok({ locks, serverNow: Date.now() });
+  const assignments = [...(await loadAssignments(params.id)).entries()].map(([teamId, owner]) => ({
+    teamId,
+    sessionId: owner.sessionId,
+    firstName: owner.firstName,
+    lastName: owner.lastName,
+  }));
+  return ok({ locks, assignments, serverNow: Date.now() });
 }
 
 /**
@@ -254,4 +265,24 @@ export async function organizerRevokeTimekeeper({ params }: Ctx) {
   const released = await releaseAllOfSession(params.id, params.sessionId);
   await Promise.all(released.map((teamId) => publish(params.id, { type: 'locks', teamId })));
   return ok({ requests: await listTimekeeperRequests(params.id) });
+}
+
+/**
+ * Asigna carriles (equipos) a un cronometrista aprobado. Si alguno estaba reservado por otro celular,
+ * se libera y se avisa para que las pantallas se actualicen.
+ */
+export async function organizerAssignTimekeeperTeams({ params, body }: Ctx) {
+  await loadCompetition(params.id);
+  const { teamIds } = timekeeperTeamsSchema.parse(body ?? {});
+  const teams = await loadTeams(params.id);
+  const result = await assignTeams(params.id, params.sessionId, teamIds, new Set(teams.map((t) => t.id)));
+
+  const touched = new Set(result.touchedTeamIds);
+  const locks = await loadActiveLocks(params.id);
+  const assigned = new Set(teamIds);
+  for (const lock of locks) {
+    if (assigned.has(lock.teamId) && lock.sessionId !== params.sessionId) await forceReleaseTeam(params.id, lock.teamId);
+  }
+  await Promise.all([...touched].map((teamId) => publish(params.id, { type: 'locks', teamId })));
+  return ok({ requests: result.requests });
 }

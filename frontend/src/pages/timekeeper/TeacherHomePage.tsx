@@ -20,6 +20,8 @@ export function TeacherHomePage() {
   const competitionId = session?.competitionId ?? '';
   const [view, setView] = useState<ViewPayload | null>(null);
   const [locks, setLocks] = useState<TeamLockInfo[]>([]);
+  // Equipos que el organizador le asignó a alguien (a esta persona o a otra).
+  const [assignments, setAssignments] = useState<TeamLockInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const loadView = useCallback(async () => {
@@ -37,8 +39,11 @@ export function TeacherHomePage() {
   const loadLocks = useCallback(async () => {
     if (!competitionId) return;
     try {
-      const data = await api.get<{ locks: TeamLockInfo[] }>(`/api/timekeeper/competitions/${competitionId}/locks`);
+      const data = await api.get<{ locks: TeamLockInfo[]; assignments?: TeamLockInfo[] }>(
+        `/api/timekeeper/competitions/${competitionId}/locks`,
+      );
       setLocks(data.locks);
+      setAssignments(data.assignments ?? []);
     } catch {
       // Se conserva lo último que se mostró.
     }
@@ -72,6 +77,8 @@ export function TeacherHomePage() {
   }
 
   const lockByTeam = new Map(locks.map((l) => [l.teamId, l]));
+  const assignmentByTeam = new Map(assignments.map((a) => [a.teamId, a]));
+  const myLanes = assignments.filter((a) => a.sessionId === session?.sessionId);
   // Los equipos programados van primero, por serie y carril; el resto, por nombre.
   const teams = [...(view?.teams ?? [])].sort((a, b) => {
     const sa = a.schedule;
@@ -121,7 +128,24 @@ export function TeacherHomePage() {
               <p className="mt-1 text-xs text-slate-500">{typeLabel(view.competition.type)}</p>
             </Card>
 
-            <h2 className="text-base font-semibold text-slate-900">Elegí el equipo que vas a cronometrar</h2>
+            {myLanes.length > 0 && (
+              <Card className="ring-2 ring-brand-400">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">Asignado por el organizador</p>
+                    <h2 className="text-lg font-bold text-slate-900">Tus carriles ({myLanes.length})</h2>
+                    <p className="text-sm text-slate-500">Cronometrás todos juntos desde una sola pantalla.</p>
+                  </div>
+                  <Link to={`/profesor/competencias/${view.competition.id}/carriles`}>
+                    <Button size="lg">Cronometrar mis carriles</Button>
+                  </Link>
+                </div>
+              </Card>
+            )}
+
+            <h2 className="text-base font-semibold text-slate-900">
+              {myLanes.length > 0 ? 'Otros equipos' : 'Elegí el equipo que vas a cronometrar'}
+            </h2>
             {teams.length === 0 && <Alert tone="amber">Todavía no hay equipos armados para esta competencia.</Alert>}
 
             {teams.map((team) => {
@@ -146,6 +170,9 @@ export function TeacherHomePage() {
                         )}
                         <p className="text-xs text-slate-500">{team.members.length} integrantes</p>
                         {lock && !mine && <p className="mt-1 text-xs text-amber-700">Lo cronometra {personName(lock)}</p>}
+                        {!lock && assignmentByTeam.get(team.id) && assignmentByTeam.get(team.id)!.sessionId !== session?.sessionId && (
+                          <p className="mt-1 text-xs text-amber-700">Asignado a {personName(assignmentByTeam.get(team.id)!)}</p>
+                        )}
                       </div>
                       {mine ? (
                         <Badge tone="sky">Lo cronometrás vos</Badge>

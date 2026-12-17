@@ -88,6 +88,8 @@ export interface TimekeeperRequest {
   status: TimekeeperApprovalStatus;
   requestedAt: string;
   decidedAt?: string;
+  /** Equipos (carriles) que el organizador le asignó. Vacío: toma el que quede libre. */
+  teamIds: string[];
 }
 
 /**

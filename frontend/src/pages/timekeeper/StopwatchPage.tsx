@@ -17,6 +17,7 @@ import { HttpError, api, errorMessage } from '../../api';
 import { Alert, Button, Card, Field, Input, Select, Spinner } from '../../components/ui';
 import { SessionBanner } from '../../components/SessionBanner';
 import { formatMeters } from '../../format';
+import { LaneCardView } from './LaneCard';
 import { usePolling, useThrottledCallback, useWakeLock } from '../../hooks';
 import { POLL_CONNECTED_MS, useRealtime } from '../../realtime';
 import { serverClock } from '../../serverClock';
@@ -75,7 +76,7 @@ interface ScheduleInfo {
   startedAt: number;
 }
 
-interface Paths {
+export interface Paths {
   view: string;
   locks: string;
   heat?: (teamId: string) => string;
@@ -157,26 +158,29 @@ function payloadKey(state: LocalState): string {
 
 /* -------------------------------- Página --------------------------------- */
 
+/** Rutas de la API para un cronometrista con código. */
+export function teacherPaths(competitionId: string): Paths {
+  const base = `/api/timekeeper/competitions/${competitionId}`;
+  return {
+    view: base,
+    locks: `${base}/locks`,
+    order: (teamId: string) => `${base}/teams/${teamId}/order`,
+    legs: (teamId: string) => `${base}/teams/${teamId}/legs`,
+    claim: (teamId: string) => `${base}/teams/${teamId}/claim`,
+    heartbeat: (teamId: string) => `${base}/teams/${teamId}/heartbeat`,
+    release: (teamId: string) => `${base}/teams/${teamId}/release`,
+    live: (teamId: string) => `${base}/teams/${teamId}/live`,
+    heat: (teamId: string) => `${base}/teams/${teamId}/heat`,
+  };
+}
+
 export function StopwatchPage({ mode }: Props) {
   const { id = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const paths: Paths = useMemo(() => {
-    if (mode === 'teacher') {
-      const base = `/api/timekeeper/competitions/${id}`;
-      return {
-        view: base,
-        locks: `${base}/locks`,
-        order: (teamId: string) => `${base}/teams/${teamId}/order`,
-        legs: (teamId: string) => `${base}/teams/${teamId}/legs`,
-        claim: (teamId: string) => `${base}/teams/${teamId}/claim`,
-        heartbeat: (teamId: string) => `${base}/teams/${teamId}/heartbeat`,
-        release: (teamId: string) => `${base}/teams/${teamId}/release`,
-        live: (teamId: string) => `${base}/teams/${teamId}/live`,
-        heat: (teamId: string) => `${base}/teams/${teamId}/heat`,
-      };
-    }
+    if (mode === 'teacher') return teacherPaths(id);
     const base = `/api/competitions/${id}`;
     return {
       view: `${base}/timekeeper-view`,
@@ -326,18 +330,29 @@ export function StopwatchPage({ mode }: Props) {
  * Pide el equipo al entrar. Si está libre, queda reservado para esta persona y cronometra.
  * Si ya lo cronometra otra persona, muestra lo mismo en solo lectura (con opción de tomar el control).
  */
-function TeacherTeamGate({
+export function TeacherTeamGate({
   competition,
   team,
   paths,
   now,
   onReordered,
+  compact = false,
+  onExpand,
+  sharedRealtime,
 }: {
   competition: PublicCompetition;
   team: ViewTeam;
   paths: Paths;
   now: number;
   onReordered: () => void;
+  /** Tarjeta de carril (pantalla "Mis carriles"). Alternar con la vista completa no suelta la reserva. */
+  compact?: boolean;
+  onExpand?: () => void;
+  /**
+   * Pantalla con varios carriles: ella abre un solo WebSocket y avisa con `version` (sube con cada aviso)
+   * para no abrir uno por carril.
+   */
+  sharedRealtime?: { connected: boolean; version: number };
 }) {
   const [claim, setClaim] = useState<{ response: ClaimResponse; receivedAt: number } | null>(null);
   // Datos frescos del servidor al tomar el control; se descartan cuando la página recarga los equipos.
@@ -418,17 +433,27 @@ function TeacherTeamGate({
     }
   }
 
-  const { connected } = useRealtime({
+  const own = useRealtime({
     competitionId: competition.id,
     role: 'timekeeper',
-    enabled: isWrite,
+    enabled: isWrite && !sharedRealtime,
     onMessage: (message) => {
       if (message.type === 'heat') refreshHeat();
       if (message.type === 'locks' && message.teamId === team.id) void checkHolder();
     },
     onConnected: refreshHeat,
   });
+  const connected = sharedRealtime ? sharedRealtime.connected : own.connected;
   usePolling(refreshHeat, connected ? POLL_CONNECTED_MS : HEAT_POLL_MS, isWrite);
+
+  // Con WebSocket compartido, cada aviso vuelve a consultar la serie y quién tiene el equipo.
+  const sharedVersion = sharedRealtime?.version ?? 0;
+  useEffect(() => {
+    if (!sharedRealtime || sharedVersion === 0 || !isWrite) return;
+    refreshHeat();
+    void checkHolder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedVersion]);
 
   const scheduledHeat = heatInfo?.scheduled ? heatInfo.heat : null;
   const waiting = isWrite && scheduledHeat?.status === 'PENDING';
@@ -493,6 +518,25 @@ function TeacherTeamGate({
   if (claim.response.mode === 'write') {
     if (!heatInfo) return <Spinner label="Consultando la serie…" />;
     if (waiting && scheduledHeat) {
+      if (compact) {
+        return (
+          <div className="rounded-2xl bg-white p-3 ring-2 ring-brand-300">
+            {notice && <Alert tone="amber">{notice}</Alert>}
+            <div className="flex items-center gap-3">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-2xl font-extrabold text-white">
+                {scheduledHeat.lane ?? '?'}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-lg font-bold text-slate-900">{team.name}</p>
+                <p className="text-sm text-brand-700">
+                  {scheduledHeat.name || (scheduledHeat.startTime ? `Serie ${scheduledHeat.startTime}` : `Serie ${scheduledHeat.order}`)}{' '}
+                  · esperando la largada
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      }
       return (
         <>
           {notice && <Alert tone="amber">{notice}</Alert>}
@@ -510,7 +554,7 @@ function TeacherTeamGate({
     return (
       <>
         {notice && <Alert tone="amber">{notice}</Alert>}
-        {!wake.supported && (
+        {!wake.supported && !compact && (
           <Alert tone="amber">
             Este navegador no puede mantener la pantalla encendida: desactivá el bloqueo automático para no perder el
             equipo.
@@ -535,6 +579,9 @@ function TeacherTeamGate({
               : undefined
           }
           onLostLock={handleLostLock}
+          compact={compact}
+          lane={scheduledHeat?.lane ?? team.schedule?.lane ?? null}
+          onExpand={onExpand}
         />
       </>
     );
@@ -786,7 +833,14 @@ function TeamStopwatch({
   remote,
   schedule,
   onLostLock,
+  compact = false,
+  lane = null,
+  onExpand,
 }: {
+  /** Vista de tarjeta (varios carriles a la vez). Cambiarla no reinicia el cronómetro ni la reserva. */
+  compact?: boolean;
+  lane?: number | null;
+  onExpand?: () => void;
   mode: 'organizer' | 'teacher';
   /** Serie ya largada: el reloj arranca solo y se deriva de la hora de largada del servidor. */
   schedule?: ScheduleInfo;
@@ -1146,6 +1200,37 @@ function TeamStopwatch({
     }
     setMessage('Planilla guardada');
     commit({ ...local, legs: local.legs.map((leg, i) => ({ ...leg, legNumber: i + 1 })) }, true);
+  }
+
+  if (compact && !readOnly) {
+    return (
+      <div className="space-y-2">
+        {error && <Alert>{error}</Alert>}
+        <LaneCardView
+          lane={lane}
+          teamName={team.name}
+          currentName={currentMember ? `${currentMember.firstName} ${currentMember.lastName}` : null}
+          nextName={nextMember ? `${nextMember.firstName} ${nextMember.lastName}` : null}
+          pasadaNumber={completed + 1}
+          legMeters={currentMember?.legMeters ?? null}
+          running={running}
+          legElapsedMs={legElapsed}
+          postaRemainingMs={local.postaStartedAt ? postaRemaining : null}
+          meters={meters}
+          legsCount={local.legs.length}
+          closed={locked}
+          timeUp={timeUp}
+          scheduled={Boolean(schedule)}
+          canUndo={local.legs.length > 0 && !locked && !(running && !schedule)}
+          syncText={saving ? 'Guardando…' : local.pendingSync ? 'Pendiente de envío (sin conexión)' : 'Todo guardado'}
+          pendingSync={local.pendingSync}
+          onStart={startLeg}
+          onArrive={finishLeg}
+          onUndo={undoLeg}
+          onExpand={() => onExpand?.()}
+        />
+      </div>
+    );
   }
 
   return (

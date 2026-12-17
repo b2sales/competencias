@@ -214,6 +214,11 @@ export const timekeeperLoginSchema = z.object({
 
 export type TimekeeperLoginInput = z.infer<typeof timekeeperLoginSchema>;
 
+/** Carriles (equipos) que el organizador le asigna a un cronometrista. */
+export const timekeeperTeamsSchema = z.object({
+  teamIds: z.array(z.string().min(1).max(60)).max(60),
+});
+
 /** Pedido de reserva de un equipo; `force` toma el control si ya lo tiene otra persona. */
 export const claimSchema = z.object({
   force: z.boolean().optional(),

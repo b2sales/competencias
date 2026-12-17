@@ -1,0 +1,116 @@
+{
+ "endpoint": "POST /api/swimmers",
+ "note": "Sexo confirmado por el usuario en los 11. Listos para POST /api/swimmers.",
+ "swimmers": [
+  {
+   "dni": "38359980",
+   "firstName": "Sebastián",
+   "lastName": "Rojas",
+   "gender": "M",
+   "birthDate": "1994-07-20",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "23044337",
+   "firstName": "Roberto",
+   "lastName": "García",
+   "gender": "M",
+   "birthDate": "1973-04-27",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "36088279",
+   "firstName": "Ariel",
+   "lastName": "Ramos",
+   "gender": "M",
+   "birthDate": "1991-03-15",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "16754623",
+   "firstName": "Gustavo",
+   "lastName": "Kapp",
+   "gender": "M",
+   "birthDate": "1964-03-09",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "17283747",
+   "firstName": "Facundo",
+   "lastName": "Basombrío",
+   "gender": "M",
+   "birthDate": "1964-07-23",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "17365073",
+   "firstName": "Alejandro",
+   "lastName": "Monsegur",
+   "gender": "M",
+   "birthDate": "1965-06-01",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "34849790",
+   "firstName": "Estefi",
+   "lastName": "Velcic",
+   "gender": "F",
+   "birthDate": "1989-11-07",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "34944535",
+   "firstName": "Gastón",
+   "lastName": "Ramírez",
+   "gender": "M",
+   "birthDate": "1989-12-29",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "35403086",
+   "firstName": "Sergio",
+   "lastName": "Kohler",
+   "gender": "M",
+   "birthDate": "1990-06-21",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "40308338",
+   "firstName": "Nicolás",
+   "lastName": "Terra",
+   "gender": "M",
+   "birthDate": "1997-02-24",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  },
+  {
+   "dni": "43461248",
+   "firstName": "Matías",
+   "lastName": "Veroslavsky",
+   "gender": "M",
+   "birthDate": "2001-04-20",
+   "whatsapp": "",
+   "trainingSchedule": "",
+   "time50mFreeTime": ""
+  }
+ ]
+}

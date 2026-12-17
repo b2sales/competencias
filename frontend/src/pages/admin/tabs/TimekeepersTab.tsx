@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Competition, Team, TimekeeperRequest } from '@competencias/shared';
 import { api, errorMessage } from '../../../api';
 import { Alert, Badge, Button, Card, Spinner } from '../../../components/ui';
-import { personName, type TeamLockInfo } from '../../timekeeper/types';
+import { personName, scheduleLabel, type TeamLockInfo, type ViewPayload, type ViewTeam } from '../../timekeeper/types';
 
 const LOCKS_REFRESH_MS = 10_000;
 
@@ -11,6 +11,11 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [locks, setLocks] = useState<TeamLockInfo[]>([]);
   const [requests, setRequests] = useState<TimekeeperRequest[]>([]);
+  // Asignación de carriles: persona elegida, equipos con su serie y casillas marcadas.
+  const [assigning, setAssigning] = useState<TimekeeperRequest | null>(null);
+  const [viewTeams, setViewTeams] = useState<ViewTeam[] | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [savingLanes, setSavingLanes] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,6 +56,61 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
     }, LOCKS_REFRESH_MS);
     return () => clearInterval(timer);
   }, [competition.id, loadLocks, loadRequests]);
+
+  async function openAssign(request: TimekeeperRequest) {
+    setAssigning(request);
+    setSelected(new Set(request.teamIds));
+    setError(null);
+    try {
+      const data = await api.get<ViewPayload>(`/api/competitions/${competition.id}/timekeeper-view`);
+      setViewTeams(data.teams);
+    } catch (err) {
+      setError(errorMessage(err));
+      setAssigning(null);
+    }
+  }
+
+  function toggleTeam(teamId: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(teamId)) next.delete(teamId);
+      else next.add(teamId);
+      return next;
+    });
+  }
+
+  /** Marca (o desmarca si ya estaban todos) los equipos de una serie. */
+  function toggleGroup(teamIds: string[]) {
+    setSelected((current) => {
+      const next = new Set(current);
+      const allMarked = teamIds.every((id) => next.has(id));
+      for (const id of teamIds) {
+        if (allMarked) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  }
+
+  async function saveLanes() {
+    if (!assigning) return;
+    setSavingLanes(true);
+    setError(null);
+    try {
+      const data = await api.put<{ requests: TimekeeperRequest[] }>(
+        `/api/competitions/${competition.id}/timekeepers/${assigning.sessionId}/teams`,
+        { teamIds: [...selected] },
+      );
+      setRequests(data.requests);
+      setMessage(`Carriles de ${personName(assigning)} guardados`);
+      setAssigning(null);
+      await loadLocks();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSavingLanes(false);
+    }
+  }
 
   async function decide(request: TimekeeperRequest, action: 'approve' | 'revoke') {
     const name = `${request.firstName} ${request.lastName}`;
@@ -111,6 +171,29 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
   }
 
   const lockByTeam = new Map(locks.map((l) => [l.teamId, l]));
+  const teamNameById = new Map((teams ?? []).map((t) => [t.id, t.name]));
+  /** Quién tiene hoy cada equipo asignado (para avisar al pasarlo a otra persona). */
+  const ownerByTeam = new Map<string, TimekeeperRequest>();
+  for (const request of requests) for (const teamId of request.teamIds) ownerByTeam.set(teamId, request);
+
+  // Equipos agrupados por serie y ordenados por carril.
+  const groups = (() => {
+    const map = new Map<string, { label: string; order: number; teams: ViewTeam[] }>();
+    for (const team of viewTeams ?? []) {
+      const key = team.schedule?.heatId ?? 'sin-serie';
+      const heat = team.schedule;
+      const label = heat ? (heat.name || (heat.startTime ? `Serie ${heat.startTime}` : `Serie ${heat.order}`)) : 'Sin serie asignada';
+      const group = map.get(key) ?? { label, order: heat?.order ?? 9999, teams: [] };
+      group.teams.push(team);
+      map.set(key, group);
+    }
+    return [...map.values()]
+      .sort((a, b) => a.order - b.order)
+      .map((group) => ({
+        ...group,
+        teams: group.teams.sort((a, b) => (a.schedule?.lane ?? 99) - (b.schedule?.lane ?? 99) || a.name.localeCompare(b.name)),
+      }));
+  })();
 
   return (
     <div className="space-y-4">
@@ -166,8 +249,19 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
                   {request.status === 'PENDING' && <Badge tone="amber">Pide ingresar</Badge>}
                   {request.status === 'APPROVED' && <Badge tone="green">Aprobado</Badge>}
                   {request.status === 'REVOKED' && <Badge>Sin acceso</Badge>}
+                  {request.status === 'APPROVED' &&
+                    request.teamIds.map((teamId) => (
+                      <Badge key={teamId} tone="sky">
+                        {teamNameById.get(teamId) ?? 'Equipo'}
+                      </Badge>
+                    ))}
                 </div>
                 <div className="flex gap-2">
+                  {request.status === 'APPROVED' && (
+                    <Button size="sm" variant="secondary" onClick={() => openAssign(request)}>
+                      Carriles{request.teamIds.length > 0 ? ` (${request.teamIds.length})` : ''}
+                    </Button>
+                  )}
                   {request.status !== 'APPROVED' && (
                     <Button size="sm" onClick={() => decide(request, 'approve')}>
                       Aprobar
@@ -184,6 +278,79 @@ export function TimekeepersTab({ competition, onSaved }: { competition: Competit
           </ul>
         )}
       </Card>
+
+      {assigning && (
+        <Card
+          title={`Carriles de ${personName(assigning)}`}
+          actions={
+            <div className="flex gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setAssigning(null)} disabled={savingLanes}>
+                Cancelar
+              </Button>
+              <Button size="sm" onClick={saveLanes} disabled={savingLanes || !viewTeams}>
+                {savingLanes ? 'Guardando…' : 'Guardar carriles'}
+              </Button>
+            </div>
+          }
+        >
+          {!viewTeams ? (
+            <Spinner />
+          ) : viewTeams.length === 0 ? (
+            <p className="text-sm text-slate-500">Todavía no hay equipos armados.</p>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-600">
+                Marcá los equipos que cronometra esta persona. Solo ella (y vos) podrá cargar sus tiempos; el resto los ve en solo
+                lectura. Si desmarcás todos, vuelve a valer "el primero que llega".
+              </p>
+              {groups.map((group) => {
+                const ids = group.teams.map((t) => t.id);
+                const allMarked = ids.every((id) => selected.has(id));
+                return (
+                  <div key={group.label}>
+                    <div className="mb-1 flex items-center justify-between">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{group.label}</p>
+                      <Button size="sm" variant="ghost" onClick={() => toggleGroup(ids)}>
+                        {allMarked ? 'Desmarcar toda la serie' : 'Marcar toda la serie'}
+                      </Button>
+                    </div>
+                    <ul className="divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">
+                      {group.teams.map((team) => {
+                        const owner = ownerByTeam.get(team.id);
+                        const otherOwner = owner && owner.sessionId !== assigning.sessionId ? owner : null;
+                        return (
+                          <li key={team.id}>
+                            <label className="flex cursor-pointer items-center gap-3 px-4 py-2">
+                              <input
+                                type="checkbox"
+                                className="h-5 w-5"
+                                checked={selected.has(team.id)}
+                                onChange={() => toggleTeam(team.id)}
+                              />
+                              <span className="flex-1">
+                                <span className="font-medium">{team.name}</span>
+                                <span className="ml-2 text-xs text-slate-500">
+                                  {team.schedule ? scheduleLabel(team.schedule) : `${team.members.length} integrantes`}
+                                </span>
+                              </span>
+                              {otherOwner && selected.has(team.id) && (
+                                <span className="text-xs text-amber-700">Hoy es de {personName(otherOwner)}: se le va a quitar</span>
+                              )}
+                              {otherOwner && !selected.has(team.id) && (
+                                <span className="text-xs text-slate-500">Asignado a {personName(otherOwner)}</span>
+                              )}
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      )}
 
       <Card title="Equipos y cronometristas">
         {!teams ? (

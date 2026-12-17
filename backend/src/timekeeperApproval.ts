@@ -1,7 +1,7 @@
 import type { TimekeeperApprovalStatus, TimekeeperRequest } from '@competencias/shared';
 import { getItem, putItemIf, queryPartition, updateFields } from './db.js';
 import { keys, prefixes } from './keys.js';
-import { forbidden, notFound } from './http.js';
+import { forbidden, notFound, unprocessable } from './http.js';
 import type { TimekeeperSession } from './auth.js';
 
 /**
@@ -81,6 +81,7 @@ export async function listTimekeeperRequests(competitionId: string): Promise<Tim
       status: item.status as TimekeeperApprovalStatus,
       requestedAt: item.requestedAt as string,
       decidedAt: item.decidedAt as string | undefined,
+      teamIds: ((item.teamIds as string[] | undefined) ?? []).filter(Boolean),
     }))
     .sort((a, b) => order[a.status] - order[b.status] || a.requestedAt.localeCompare(b.requestedAt));
 }
@@ -94,11 +95,115 @@ export async function decideApproval(
   const k = keys.timekeeperApproval(competitionId, sessionId);
   const item = await getItem(k.PK, k.SK);
   if (!item) throw notFound('Esa persona no pidió ingreso');
-  await updateFields(k.PK, k.SK, { status, decidedAt: new Date().toISOString() });
+  // Quien pierde el acceso también pierde sus carriles asignados.
+  await updateFields(k.PK, k.SK, {
+    status,
+    decidedAt: new Date().toISOString(),
+    ...(status === 'REVOKED' ? { teamIds: [] } : {}),
+  });
   cache.delete(cacheKey(competitionId, sessionId));
+  assignmentCache.delete(competitionId);
+}
+
+/* ------------------------------ Carriles asignados ------------------------------ */
+
+/** Persona a la que el organizador le asignó un equipo (carril). */
+export interface Assignee {
+  sessionId: string;
+  firstName: string;
+  lastName: string;
+}
+
+const assignmentCache = new Map<string, { map: Map<string, Assignee>; at: number }>();
+
+/**
+ * Pura: si el equipo está asignado a otra persona devuelve a quién (y entonces solo ella puede cronometrarlo);
+ * si no está asignado o es de esta misma sesión, devuelve null.
+ */
+export function blockingAssignee(
+  assignments: Map<string, Assignee>,
+  teamId: string,
+  sessionId: string,
+): Assignee | null {
+  const owner = assignments.get(teamId);
+  return owner && owner.sessionId !== sessionId ? owner : null;
+}
+
+/**
+ * Pura: nueva asignación de `teamIds` a `sessionId`. Quita esos equipos a quien los tuviera, ignora ids que ya no
+ * existen y repetidos. Devuelve solo las personas cuya lista cambió.
+ */
+export function planAssignment(
+  current: Map<string, string[]>,
+  sessionId: string,
+  teamIds: string[],
+  validTeamIds: Set<string>,
+): Map<string, string[]> {
+  const wanted = [...new Set(teamIds)].filter((id) => validTeamIds.has(id));
+  const wantedSet = new Set(wanted);
+  const changes = new Map<string, string[]>();
+  for (const [other, ids] of current) {
+    if (other === sessionId) continue;
+    const kept = ids.filter((id) => !wantedSet.has(id));
+    if (kept.length !== ids.length) changes.set(other, kept);
+  }
+  const mine = current.get(sessionId) ?? [];
+  if (mine.length !== wanted.length || mine.some((id, i) => id !== wanted[i])) changes.set(sessionId, wanted);
+  return changes;
+}
+
+/** Equipos asignados de la competencia (de personas aprobadas), por equipo. Con caché corta. */
+export async function loadAssignments(competitionId: string, now: number = Date.now()): Promise<Map<string, Assignee>> {
+  const cached = assignmentCache.get(competitionId);
+  if (cached && now - cached.at < CACHE_TTL_MS) return cached.map;
+  const requests = await listTimekeeperRequests(competitionId);
+  const map = new Map<string, Assignee>();
+  for (const request of requests) {
+    if (request.status !== 'APPROVED') continue;
+    for (const teamId of request.teamIds) {
+      map.set(teamId, { sessionId: request.sessionId, firstName: request.firstName, lastName: request.lastName });
+    }
+  }
+  assignmentCache.set(competitionId, { map, at: now });
+  return map;
+}
+
+/** Equipos asignados a esta sesión. */
+export async function assignedTeamIds(competitionId: string, sessionId: string): Promise<string[]> {
+  const map = await loadAssignments(competitionId);
+  return [...map.entries()].filter(([, owner]) => owner.sessionId === sessionId).map(([teamId]) => teamId);
+}
+
+/**
+ * El organizador asigna estos equipos a una persona aprobada (reemplaza su lista anterior).
+ * Devuelve los equipos que cambiaron de manos para que el llamador libere reservas y avise.
+ */
+export async function assignTeams(
+  competitionId: string,
+  sessionId: string,
+  teamIds: string[],
+  validTeamIds: Set<string>,
+): Promise<{ requests: TimekeeperRequest[]; touchedTeamIds: string[] }> {
+  const requests = await listTimekeeperRequests(competitionId);
+  const target = requests.find((r) => r.sessionId === sessionId);
+  if (!target) throw notFound('Esa persona no pidió ingreso');
+  if (target.status !== 'APPROVED') throw unprocessable('Primero aprobá a la persona para poder asignarle carriles');
+
+  const current = new Map(requests.map((r) => [r.sessionId, r.teamIds]));
+  const changes = planAssignment(current, sessionId, teamIds, validTeamIds);
+  const touched = new Set<string>();
+  for (const [id, ids] of changes) {
+    const before = current.get(id) ?? [];
+    for (const teamId of [...before, ...ids]) touched.add(teamId);
+    const k = keys.timekeeperApproval(competitionId, id);
+    await updateFields(k.PK, k.SK, { teamIds: ids });
+  }
+  assignmentCache.delete(competitionId);
+  return { requests: await listTimekeeperRequests(competitionId), touchedTeamIds: [...touched] };
 }
 
 /** Solo para tests. */
 export function clearApprovalCache(): void {
   cache.clear();
+  assignmentCache.clear();
 }

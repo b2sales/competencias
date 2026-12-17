@@ -97,6 +97,7 @@ const routes: Route[] = [
   compile('GET', '/api/competitions/:id/locks', 'organizer', timekeeper.organizerLocks),
   compile('GET', '/api/competitions/:id/timekeepers/requests', 'organizer', timekeeper.organizerTimekeeperRequests),
   compile('POST', '/api/competitions/:id/timekeepers/:sessionId/approve', 'organizer', timekeeper.organizerApproveTimekeeper),
+  compile('PUT', '/api/competitions/:id/timekeepers/:sessionId/teams', 'organizer', timekeeper.organizerAssignTimekeeperTeams),
   compile('POST', '/api/competitions/:id/timekeepers/:sessionId/revoke', 'organizer', timekeeper.organizerRevokeTimekeeper),
   compile('DELETE', '/api/competitions/:id/teams/:teamId/lock', 'organizer', timekeeper.organizerReleaseLock),
   compile('PUT', '/api/competitions/:id/teams/:teamId/order', 'organizer', timekeeper.organizerSetOrder),
