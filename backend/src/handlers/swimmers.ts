@@ -1,6 +1,6 @@
 import { formatSwimTime, parseSwimTime, swimmerProfileInputSchema, type SwimmerProfileInput } from '@competencias/shared';
 import { type Ctx } from './context.js';
-import { getItem, queryGsi1, updateFields } from '../db.js';
+import { batchGetItems, getItem, queryGsi1, updateFields } from '../db.js';
 import { keys, gsi } from '../keys.js';
 import { applyCompetitionRules, loadCompetition, stripKeys } from '../domain.js';
 import { saveSwimmerProfile } from '../swimmerProfile.js';
@@ -45,12 +45,36 @@ function toProfileData(input: SwimmerProfileInput) {
   };
 }
 
-/** Padrón global de nadadores, ordenado por apellido y nombre. */
+/** Cuenta (mail de Cognito/Google) vinculada a un DNI. */
+export interface AccountView {
+  email: string | null;
+  linkedAt: string | null;
+  /** Último ingreso al panel del competidor (null si todavía no se registró). */
+  lastSeenAt: string | null;
+}
+
+/** Datos de la cuenta vinculada a partir del ítem `SWIMMER#dni / ACCOUNT` (null = sin cuenta). */
+export function toAccountView(item: Record<string, any> | null | undefined): AccountView | null {
+  if (!item) return null;
+  return {
+    email: (item.email as string | null | undefined) ?? null,
+    linkedAt: (item.linkedAt as string | undefined) ?? null,
+    lastSeenAt: (item.lastSeenAt as string | undefined) ?? null,
+  };
+}
+
+/** Padrón global de nadadores con su cuenta vinculada (si la tiene), ordenado por apellido y nombre. */
 export async function listSwimmers() {
   const items = await queryGsi1(gsi.swimmers);
-  const swimmers = items
+  const views = items
     .map((item) => toView(stripKeys<Record<string, any>>(item)))
     .sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'es'));
+  const accounts = await batchGetItems(views.map((v) => keys.swimmerAccount(v.dni)));
+  const accountByPk = new Map(accounts.map((a) => [a.PK, a]));
+  const swimmers = views.map((view) => ({
+    ...view,
+    account: toAccountView(accountByPk.get(keys.swimmerAccount(view.dni).PK)),
+  }));
   return ok({ swimmers });
 }
 

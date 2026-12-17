@@ -1,5 +1,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import {
+  BatchGetCommand,
+  type BatchGetCommandOutput,
   BatchWriteCommand,
   DeleteCommand,
   DynamoDBDocumentClient,
@@ -219,6 +221,22 @@ export function queryGsi1(GSI1PK: string, skPrefix?: string, scanForward = true)
     ExpressionAttributeValues: skPrefix ? { ':pk': GSI1PK, ':sk': skPrefix } : { ':pk': GSI1PK },
     ScanIndexForward: scanForward,
   });
+}
+
+/** Lee varios ítems por clave (lotes de 100, reintentando los que DynamoDB no procesó). Los que no existen no vienen. */
+export async function batchGetItems(requested: { PK: string; SK: string }[]): Promise<Item[]> {
+  const found: Item[] = [];
+  for (let i = 0; i < requested.length; i += 100) {
+    let pending: Record<string, any>[] | undefined = requested.slice(i, i + 100);
+    for (let attempt = 0; attempt < 5 && pending && pending.length > 0; attempt++) {
+      const result: BatchGetCommandOutput = await client.send(
+        new BatchGetCommand({ RequestItems: { [tableName()]: { Keys: pending as any, ConsistentRead: true } } }),
+      );
+      found.push(...((result.Responses?.[tableName()] as Item[] | undefined) ?? []));
+      pending = result.UnprocessedKeys?.[tableName()]?.Keys as Record<string, any>[] | undefined;
+    }
+  }
+  return found;
 }
 
 /** Borra ítems en lotes de 25 (límite de BatchWrite). */

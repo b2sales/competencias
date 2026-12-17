@@ -23,7 +23,7 @@ import {
   type MeUpcomingCompetition,
 } from '@competencias/shared';
 import { type Ctx } from './context.js';
-import { getItem, incrementField, putItem, putItemIf, queryGsi1 } from '../db.js';
+import { getItem, incrementField, putItem, putItemIf, queryGsi1, updateFieldsIf } from '../db.js';
 import { gsi, keys } from '../keys.js';
 import { loadCompetition, loadTeams, stripKeys } from '../domain.js';
 import { ApiError, conflict, forbidden, notFound, ok, tooManyRequests, unauthorized } from '../http.js';
@@ -213,8 +213,27 @@ function toUpcoming(competition: Competition, registeredIds: Set<string>): MeUpc
   };
 }
 
+/** Anota el último ingreso de la cuenta (como mucho una vez por hora). Si falla, no afecta al panel. */
+async function touchLastSeen(dni: string): Promise<void> {
+  try {
+    const k = keys.swimmerAccount(dni);
+    const cutoff = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    await updateFieldsIf(
+      k.PK,
+      k.SK,
+      { lastSeenAt: new Date().toISOString() },
+      'attribute_exists(PK) AND (attribute_not_exists(#seen) OR #seen < :cutoff)',
+      { ':cutoff': cutoff },
+      { '#seen': 'lastSeenAt' },
+    );
+  } catch {
+    // Es solo informativo.
+  }
+}
+
 export async function getDashboard(ctx: Ctx) {
   const { account } = await requireAccount(ctx);
+  await touchLastSeen(account.dni);
   const today = todayART();
   const [history, profileView, competitionItems, rankingData] = await Promise.all([
     loadSwimmerHistory(account.dni),

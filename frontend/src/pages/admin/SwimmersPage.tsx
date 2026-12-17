@@ -1,8 +1,32 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { computeAge, formatSwimTime, parseSwimTime } from '@competencias/shared';
 import { api, errorMessage } from '../../api';
-import { Alert, Button, Card, Field, Input, PageTitle, Select, Spinner, Table, Td, Th } from '../../components/ui';
+import { Alert, Badge, Button, Card, Field, Input, PageTitle, Select, Spinner, StatCard, Table, Td, Th } from '../../components/ui';
 import { formatDate, genderLabel } from '../../format';
+
+/** Cuenta (mail) que el nadador vinculó a su DNI para entrar al panel del competidor. */
+interface SwimmerAccount {
+  email: string | null;
+  linkedAt: string | null;
+  lastSeenAt: string | null;
+}
+
+/** Fecha y hora en horario argentino. */
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('es-AR', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function AccountBadge({ account }: { account: SwimmerAccount | null }) {
+  return account ? <Badge tone="green">Con cuenta</Badge> : <Badge>Sin cuenta</Badge>;
+}
 
 /** Nadador del padrón global (un registro por DNI). */
 interface Swimmer {
@@ -15,6 +39,8 @@ interface Swimmer {
   trainingSchedule: string;
   time50mFreeMs: number | null;
   updatedAt: string | null;
+  /** Null si todavía no vinculó una cuenta. */
+  account: SwimmerAccount | null;
 }
 
 type FormValues = {
@@ -65,7 +91,8 @@ export function SwimmersPage() {
   const [search, setSearch] = useState('');
   const [gender, setGender] = useState('');
   const [ageRange, setAgeRange] = useState('');
-  const [sort, setSort] = useState<'name' | 'time' | 'birth'>('name');
+  const [accountFilter, setAccountFilter] = useState('');
+  const [sort, setSort] = useState<'name' | 'time' | 'birth' | 'seen'>('name');
   const [editing, setEditing] = useState<Swimmer | 'new' | null>(null);
 
   async function load() {
@@ -88,25 +115,42 @@ export function SwimmersPage() {
     const selectedRange = AGE_RANGES.find((r) => r.value === ageRange) ?? null;
     const filtered = (swimmers ?? []).filter((s) => {
       if (gender && s.gender !== gender) return false;
+      if (accountFilter === 'with' && !s.account) return false;
+      if (accountFilter === 'without' && s.account) return false;
+      if (accountFilter === 'never' && (!s.account || s.account.lastSeenAt)) return false;
       if (selectedRange) {
         if (!s.birthDate) return false;
         const age = computeAge(s.birthDate, today, 'EXACT_DATE');
         if (age < selectedRange.min || age > selectedRange.max) return false;
       }
       if (!term) return true;
-      return `${s.firstName} ${s.lastName} ${s.dni} ${s.whatsapp} ${s.trainingSchedule}`.toLowerCase().includes(term);
+      return `${s.firstName} ${s.lastName} ${s.dni} ${s.whatsapp} ${s.trainingSchedule} ${s.account?.email ?? ''}`.toLowerCase().includes(term);
     });
     return filtered.sort((a, b) => {
       if (sort === 'time') return (a.time50mFreeMs ?? Infinity) - (b.time50mFreeMs ?? Infinity);
       if (sort === 'birth') return a.birthDate.localeCompare(b.birthDate);
+      if (sort === 'seen') return (b.account?.lastSeenAt ?? '').localeCompare(a.account?.lastSeenAt ?? '');
       return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'es');
     });
-  }, [swimmers, search, gender, ageRange, sort]);
+  }, [swimmers, search, gender, ageRange, accountFilter, sort]);
+
+  const accountCounts = useMemo(() => {
+    const all = swimmers ?? [];
+    const withAccount = all.filter((s) => s.account).length;
+    return {
+      total: all.length,
+      withAccount,
+      withoutAccount: all.length - withAccount,
+      percent: all.length ? Math.round((withAccount / all.length) * 100) : 0,
+      neverEntered: all.filter((s) => s.account && !s.account.lastSeenAt).length,
+    };
+  }, [swimmers]);
 
   function exportCsv() {
-    const header = ['DNI', 'Apellido', 'Nombre', 'Sexo', 'Nacimiento', 'WhatsApp', 'Horario', '50m libre'];
+    const header = ['DNI', 'Apellido', 'Nombre', 'Sexo', 'Nacimiento', 'WhatsApp', 'Horario', '50m libre', 'Mail', 'Cuenta vinculada', 'Vinculada el', 'Último ingreso'];
     const lines = rows.map((s) =>
-      [s.dni, s.lastName, s.firstName, genderLabel(s.gender), s.birthDate, s.whatsapp, s.trainingSchedule, formatSwimTime(s.time50mFreeMs)]
+      [s.dni, s.lastName, s.firstName, genderLabel(s.gender), s.birthDate, s.whatsapp, s.trainingSchedule, formatSwimTime(s.time50mFreeMs),
+        s.account?.email ?? '', s.account ? 'Sí' : 'No', s.account?.linkedAt ? formatDateTime(s.account.linkedAt) : '', s.account?.lastSeenAt ? formatDateTime(s.account.lastSeenAt) : '']
         .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
         .join(','),
     );
@@ -149,9 +193,18 @@ export function SwimmersPage() {
         />
       )}
 
+      {swimmers && (
+        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <StatCard label="Nadadores" value={accountCounts.total} />
+          <StatCard label="Con cuenta" value={accountCounts.withAccount} hint={`${accountCounts.percent}% del padrón`} />
+          <StatCard label="Sin cuenta" value={accountCounts.withoutAccount} hint="Todavía no vincularon su DNI" />
+          <StatCard label="Con cuenta, sin ingreso" value={accountCounts.neverEntered} hint="Vincularon pero no volvieron a entrar" />
+        </div>
+      )}
+
       <Card title={`Nadadores (${swimmers?.length ?? 0})`}>
-        <div className="mb-4 grid gap-3 md:grid-cols-4">
-          <Input placeholder="Buscar por nombre, DNI, WhatsApp u horario" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="mb-4 grid gap-3 md:grid-cols-5">
+          <Input placeholder="Buscar por nombre, DNI, mail, WhatsApp u horario" value={search} onChange={(e) => setSearch(e.target.value)} />
           <Select value={gender} onChange={(e) => setGender(e.target.value)}>
             <option value="">Todos los sexos</option>
             <option value="F">Femenino</option>
@@ -165,10 +218,17 @@ export function SwimmersPage() {
               </option>
             ))}
           </Select>
+          <Select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)}>
+            <option value="">Con y sin cuenta</option>
+            <option value="with">Con cuenta</option>
+            <option value="without">Sin cuenta</option>
+            <option value="never">Con cuenta, sin ingreso</option>
+          </Select>
           <Select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
             <option value="name">Ordenar por apellido</option>
             <option value="time">Ordenar por 50m libre</option>
             <option value="birth">Ordenar por nacimiento</option>
+            <option value="seen">Ordenar por último ingreso</option>
           </Select>
         </div>
 
@@ -196,6 +256,15 @@ export function SwimmersPage() {
                     <span className="font-mono text-xs font-semibold text-slate-700">50m: {formatSwimTime(s.time50mFreeMs)}</span>
                   </div>
                   {s.trainingSchedule && <p className="mt-1.5 text-xs text-slate-600">{s.trainingSchedule}</p>}
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                    <AccountBadge account={s.account} />
+                    {s.account && (
+                      <>
+                        <span className="break-all">{s.account.email ?? 'sin mail'}</span>
+                        <span className="text-slate-400">· último ingreso: {formatDateTime(s.account.lastSeenAt)}</span>
+                      </>
+                    )}
+                  </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                     {s.whatsapp ? (
                       <a
@@ -225,6 +294,9 @@ export function SwimmersPage() {
                     <Th>DNI</Th>
                     <Th>Sexo</Th>
                     <Th>Edad</Th>
+                    <Th>Cuenta</Th>
+                    <Th>Mail</Th>
+                    <Th>Último ingreso</Th>
                     <Th>WhatsApp</Th>
                     <Th>Horario de entrenamiento</Th>
                     <Th>50m libre</Th>
@@ -240,6 +312,15 @@ export function SwimmersPage() {
                       <Td className="font-mono text-xs">{s.dni}</Td>
                       <Td>{genderLabel(s.gender)}</Td>
                       <Td>{s.birthDate ? computeAge(s.birthDate, new Date().toISOString().slice(0, 10), 'EXACT_DATE') : '—'}</Td>
+                      <Td>
+                        <AccountBadge account={s.account} />
+                      </Td>
+                      <Td className="text-xs">{s.account?.email ?? '—'}</Td>
+                      <Td className="text-xs">
+                        <span title={s.account?.linkedAt ? `Vinculada el ${formatDateTime(s.account.linkedAt)}` : undefined}>
+                          {s.account ? formatDateTime(s.account.lastSeenAt) : '—'}
+                        </span>
+                      </Td>
                       <Td>
                         {s.whatsapp ? (
                           <a href={whatsappUrl(s.whatsapp)} target="_blank" rel="noreferrer" className="font-mono text-xs text-emerald-700 hover:underline">
@@ -356,6 +437,19 @@ function SwimmerForm({
             <Input value={form.time50mFreeTime} onChange={(e) => setForm({ ...form, time50mFreeTime: e.target.value })} />
           </Field>
         </div>
+        {initial && (
+          <div className="rounded-lg bg-slate-50 p-3 text-sm ring-1 ring-slate-200">
+            <p className="font-medium text-slate-700">Cuenta del competidor</p>
+            {initial.account ? (
+              <p className="mt-1 text-slate-600">
+                {initial.account.email ?? 'Sin mail registrado'} · vinculada el {formatDateTime(initial.account.linkedAt)} · último ingreso:{' '}
+                {formatDateTime(initial.account.lastSeenAt)}
+              </p>
+            ) : (
+              <p className="mt-1 text-slate-500">Todavía no vinculó una cuenta con su DNI.</p>
+            )}
+          </div>
+        )}
         {initial && (
           <p className="text-xs text-slate-500">
             Último cambio: {initial.updatedAt ? formatDate(initial.updatedAt.slice(0, 10)) : 'sin registro'}. El DNI no se puede modificar.
