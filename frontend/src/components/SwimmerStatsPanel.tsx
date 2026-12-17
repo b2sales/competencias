@@ -14,10 +14,10 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  MAIN_LEG_DISTANCE,
   MIN_PASSES_FOR_AVERAGE_RANKING,
   formatSwimTime,
   type RankingMetric,
-  type StatsBest,
   type StatsDistanceSummary,
   type SwimmerRanking,
   type SwimmerStats,
@@ -26,8 +26,8 @@ import { Badge, Card, Select, StatCard, Table, Td, Th } from './ui';
 import { formatDate } from '../format';
 
 /**
- * Panel de estadísticas de un nadador: mejores tiempos, evolución, constancia, mejora, ranking y postas,
- * siempre con la edad que tenía en cada competencia. Lo usan el organizador y el panel del competidor.
+ * Panel de estadísticas de un nadador. Las pasadas se miran de a una distancia (50 m por defecto):
+ * nunca se comparan 25 m con 50 m o 100 m. Lo usan el organizador y el panel del competidor.
  */
 
 const ageLabel = (age: number | null) => (age === null ? '—' : `${age} años`);
@@ -79,14 +79,45 @@ function RankingLine({ title, metric, note }: { title: string; metric: RankingMe
   );
 }
 
+function ConsistencyBadge({ d }: { d: StatsDistanceSummary }) {
+  if (d.cvPercent === null) return <span className="text-slate-400">—</span>;
+  return (
+    <Badge tone={d.cvPercent <= 4 ? 'green' : d.cvPercent <= 8 ? 'amber' : 'rose'}>
+      {d.cvPercent <= 4 ? 'Muy constante' : d.cvPercent <= 8 ? 'Constante' : 'Variable'} · {d.cvPercent}%
+    </Badge>
+  );
+}
+
+/** Distancia inicial: 50 m si hay; si no, la que tenga más pasadas. */
+function defaultDistance(distances: StatsDistanceSummary[]): number | null {
+  if (distances.length === 0) return null;
+  const fifty = distances.find((d) => d.distanceMeters === MAIN_LEG_DISTANCE);
+  if (fifty) return fifty.distanceMeters;
+  return [...distances].sort((a, b) => b.passes - a.passes)[0].distanceMeters;
+}
+
 export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ranking: SwimmerRanking | null }) {
-  const distances = stats.distances;
+  const distances = useMemo(
+    () =>
+      [...stats.distances].sort((a, b) => {
+        if (a.distanceMeters === MAIN_LEG_DISTANCE) return -1;
+        if (b.distanceMeters === MAIN_LEG_DISTANCE) return 1;
+        return b.passes - a.passes || a.distanceMeters - b.distanceMeters;
+      }),
+    [stats.distances],
+  );
   const [distance, setDistance] = useState<number | null>(null);
   const [eventId, setEventId] = useState('');
 
-  const selected: StatsDistanceSummary | undefined =
-    distances.find((d) => d.distanceMeters === distance) ?? distances.find((d) => d.distanceMeters === 50) ?? distances[0];
-  const selectedDistance = selected?.distanceMeters ?? 0;
+  const selectedDistance = distance ?? defaultDistance(distances) ?? 0;
+  const selected = distances.find((d) => d.distanceMeters === selectedDistance);
+  const isMainDistance = selectedDistance === MAIN_LEG_DISTANCE;
+  const otherDistances = distances.filter((d) => d.distanceMeters !== selectedDistance);
+
+  const legBest = useMemo(
+    () => stats.legBests.find((b) => b.label === `Pasada de ${selectedDistance} m`) ?? null,
+    [stats.legBests, selectedDistance],
+  );
 
   const evolution = useMemo(
     () =>
@@ -126,6 +157,11 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
     [stats, selectedDistance],
   );
 
+  const selectedLegs = useMemo(
+    () => stats.legPoints.filter((p) => p.distanceMeters === selectedDistance),
+    [stats.legPoints, selectedDistance],
+  );
+
   const events = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of stats.individualPoints) map.set(p.eventId, p.eventName);
@@ -145,7 +181,6 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
     [stats, chartEvent],
   );
 
-  const bests: StatsBest[] = [...stats.legBests, ...stats.eventBests];
   const { summary, teams } = stats;
   const hasAnyData = summary.legs > 0 || summary.individualResults > 0 || teams.total > 0;
 
@@ -173,94 +208,146 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
         </Card>
       )}
 
-      {bests.length > 0 && (
-        <Card title="Mejores tiempos" actions={summary.firstCompetitionDate ? <span className="text-xs text-slate-500">Desde {formatDate(summary.firstCompetitionDate)}</span> : undefined}>
-          {bests.length === 0 ? (
-            <Empty>Todavía no hay tiempos oficiales.</Empty>
+      {distances.length > 0 && (
+        <Card
+          title="Distancia de las pasadas"
+          actions={
+            distances.length > 1 ? (
+              <span className="text-xs text-slate-500">Los tiempos de distintas distancias no se comparan entre sí</span>
+            ) : undefined
+          }
+        >
+          {distances.length > 1 ? (
+            <div className="mb-4 flex flex-wrap gap-1 rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200">
+              {distances.map((d) => (
+                <button
+                  key={d.distanceMeters}
+                  type="button"
+                  onClick={() => setDistance(d.distanceMeters)}
+                  className={`rounded-lg px-3 py-2 text-sm font-medium ${
+                    d.distanceMeters === selectedDistance ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200' : 'text-slate-600 hover:bg-white/70'
+                  }`}
+                >
+                  {d.distanceMeters} m
+                  <span className="ml-1.5 text-xs font-normal text-slate-500">
+                    ({d.passes} {d.passes === 1 ? 'pasada' : 'pasadas'})
+                  </span>
+                </button>
+              ))}
+            </div>
           ) : (
-            <Table>
-              <thead className="bg-slate-50">
-                <tr>
-                  <Th>Prueba</Th>
-                  <Th>Mejor tiempo</Th>
-                  <Th>Edad</Th>
-                  <Th>Fecha</Th>
-                  <Th>Competencia</Th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {bests.map((b) => (
-                  <tr key={`${b.kind}-${b.label}`}>
-                    <Td className="font-medium">{b.label}</Td>
-                    <Td className="font-mono font-semibold">{formatSwimTime(b.timeMs)}</Td>
-                    <Td>{ageLabel(b.age)}</Td>
-                    <Td>{formatDate(b.competitionDate)}</Td>
-                    <Td className="max-w-[16rem] truncate">{b.competitionName}</Td>
+            <p className="mb-3 text-sm text-slate-600">
+              Solo hay pasadas de <span className="font-semibold">{selectedDistance} m</span>.
+            </p>
+          )}
+
+          {selected && (
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <StatCard
+                label={`Mejor ${selectedDistance} m`}
+                value={<span className="font-mono">{formatSwimTime(selected.bestMs)}</span>}
+                hint={legBest ? `${formatDate(legBest.competitionDate)} · ${ageLabel(legBest.age)}` : undefined}
+              />
+              <StatCard
+                label={`Promedio ${selectedDistance} m`}
+                value={<span className="font-mono">{formatSwimTime(selected.averageMs)}</span>}
+                hint={`${selected.passes} ${selected.passes === 1 ? 'pasada' : 'pasadas'}`}
+              />
+              <StatCard
+                label={`Peor ${selectedDistance} m`}
+                value={<span className="font-mono">{formatSwimTime(selected.worstMs)}</span>}
+                hint={selected.stdDevMs === null ? undefined : `desvío ±${formatSwimTime(selected.stdDevMs)}`}
+              />
+              <StatCard label="Constancia" value={<ConsistencyBadge d={selected} />} hint="Menor % = más parejo" />
+            </div>
+          )}
+
+          {otherDistances.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">Otras distancias (solo referencia)</p>
+              <Table>
+                <thead className="bg-slate-50">
+                  <tr>
+                    <Th>Distancia</Th>
+                    <Th>Pasadas</Th>
+                    <Th>Mejor</Th>
+                    <Th>Promedio</Th>
+                    <Th></Th>
                   </tr>
-                ))}
-              </tbody>
-            </Table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {otherDistances.map((d) => (
+                    <tr key={d.distanceMeters}>
+                      <Td className="font-medium">{d.distanceMeters} m</Td>
+                      <Td>{d.passes}</Td>
+                      <Td className="font-mono">{formatSwimTime(d.bestMs)}</Td>
+                      <Td className="font-mono">{formatSwimTime(d.averageMs)}</Td>
+                      <Td className="text-right">
+                        <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setDistance(d.distanceMeters)}>
+                          Ver detalle →
+                        </button>
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
           )}
         </Card>
       )}
 
-      {distances.length > 0 && (
-        <Card
-          title="Pasadas por distancia"
-          actions={
-            distances.length > 1 ? (
-              <Select value={selectedDistance} onChange={(e) => setDistance(Number(e.target.value))} className="w-40">
-                {distances.map((d) => (
-                  <option key={d.distanceMeters} value={d.distanceMeters}>
-                    Pasadas de {d.distanceMeters} m
-                  </option>
-                ))}
-              </Select>
-            ) : undefined
-          }
-        >
+      {legBest && (
+        <Card title={`Mejor pasada de ${selectedDistance} m`}>
           <Table>
             <thead className="bg-slate-50">
               <tr>
-                <Th>Distancia</Th>
-                <Th>Pasadas</Th>
-                <Th>Mejor</Th>
-                <Th>Promedio</Th>
-                <Th>Peor</Th>
-                <Th>Desvío</Th>
-                <Th>Constancia</Th>
+                <Th>Mejor tiempo</Th>
+                <Th>Edad</Th>
+                <Th>Fecha</Th>
+                <Th>Competencia</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {distances.map((d) => (
-                <tr key={d.distanceMeters} className={d.distanceMeters === selectedDistance ? 'bg-brand-50/50' : ''}>
-                  <Td className="font-medium">{d.distanceMeters} m</Td>
-                  <Td>{d.passes}</Td>
-                  <Td className="font-mono">{formatSwimTime(d.bestMs)}</Td>
-                  <Td className="font-mono">{formatSwimTime(d.averageMs)}</Td>
-                  <Td className="font-mono">{formatSwimTime(d.worstMs)}</Td>
-                  <Td className="font-mono">{d.stdDevMs === null ? '—' : `±${formatSwimTime(d.stdDevMs)}`}</Td>
-                  <Td>
-                    {d.cvPercent === null ? (
-                      '—'
-                    ) : (
-                      <Badge tone={d.cvPercent <= 4 ? 'green' : d.cvPercent <= 8 ? 'amber' : 'rose'}>
-                        {d.cvPercent <= 4 ? 'Muy constante' : d.cvPercent <= 8 ? 'Constante' : 'Variable'} · {d.cvPercent}%
-                      </Badge>
-                    )}
-                  </Td>
+              <tr>
+                <Td className="font-mono text-lg font-semibold">{formatSwimTime(legBest.timeMs)}</Td>
+                <Td>{ageLabel(legBest.age)}</Td>
+                <Td>{formatDate(legBest.competitionDate)}</Td>
+                <Td className="max-w-[16rem] truncate">{legBest.competitionName}</Td>
+              </tr>
+            </tbody>
+          </Table>
+        </Card>
+      )}
+
+      {stats.eventBests.length > 0 && (
+        <Card title="Mejores tiempos en pruebas individuales">
+          <Table>
+            <thead className="bg-slate-50">
+              <tr>
+                <Th>Prueba</Th>
+                <Th>Mejor tiempo</Th>
+                <Th>Edad</Th>
+                <Th>Fecha</Th>
+                <Th>Competencia</Th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {stats.eventBests.map((b) => (
+                <tr key={b.label}>
+                  <Td className="font-medium">{b.label}</Td>
+                  <Td className="font-mono font-semibold">{formatSwimTime(b.timeMs)}</Td>
+                  <Td>{ageLabel(b.age)}</Td>
+                  <Td>{formatDate(b.competitionDate)}</Td>
+                  <Td className="max-w-[16rem] truncate">{b.competitionName}</Td>
                 </tr>
               ))}
             </tbody>
           </Table>
-          <p className="mt-2 text-xs text-slate-500">
-            Constancia: desvío estándar sobre el promedio (menor es más parejo). Los tiempos de distintas distancias no se mezclan.
-          </p>
         </Card>
       )}
 
       {selected && (
-        <Card title={`Evolución del tiempo promedio · pasadas de ${selectedDistance} m`}>
+        <Card title={`Evolución del tiempo promedio · ${selectedDistance} m`}>
           {evolution.length < 2 ? (
             <Empty>Hacen falta pasadas de {selectedDistance} m en al menos dos competencias para ver la evolución.</Empty>
           ) : (
@@ -328,12 +415,11 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
         </Card>
       )}
 
-      {distances.length > 0 && (
-        <Card title="Mejora">
+      {selected && (
+        <Card title={`Mejora · ${selectedDistance} m`}>
           <Table>
             <thead className="bg-slate-50">
               <tr>
-                <Th>Distancia</Th>
                 <Th>Promedio primera competencia</Th>
                 <Th>Promedio última</Th>
                 <Th>Mejora del promedio</Th>
@@ -344,24 +430,21 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {distances.map((d) => (
-                <tr key={d.distanceMeters}>
-                  <Td className="font-medium">{d.distanceMeters} m</Td>
-                  <Td className="font-mono">{formatSwimTime(d.firstCompetitionAverageMs)}</Td>
-                  <Td className="font-mono">{formatSwimTime(d.lastCompetitionAverageMs)}</Td>
-                  <Td>
-                    <Improvement ms={d.averageImprovementMs} />
-                  </Td>
-                  <Td>
-                    <Improvement ms={d.bestImprovementMs} />
-                  </Td>
-                  <Td className="font-mono">{formatSwimTime(d.lastYearAverageMs)}</Td>
-                  <Td className="font-mono">{formatSwimTime(d.previousYearAverageMs)}</Td>
-                  <Td>
-                    <Improvement ms={d.yearOverYearMs} />
-                  </Td>
-                </tr>
-              ))}
+              <tr>
+                <Td className="font-mono">{formatSwimTime(selected.firstCompetitionAverageMs)}</Td>
+                <Td className="font-mono">{formatSwimTime(selected.lastCompetitionAverageMs)}</Td>
+                <Td>
+                  <Improvement ms={selected.averageImprovementMs} />
+                </Td>
+                <Td>
+                  <Improvement ms={selected.bestImprovementMs} />
+                </Td>
+                <Td className="font-mono">{formatSwimTime(selected.lastYearAverageMs)}</Td>
+                <Td className="font-mono">{formatSwimTime(selected.previousYearAverageMs)}</Td>
+                <Td>
+                  <Improvement ms={selected.yearOverYearMs} />
+                </Td>
+              </tr>
             </tbody>
           </Table>
           <p className="mt-2 text-xs text-slate-500">
@@ -371,7 +454,7 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
       )}
 
       {selected && byAge.length > 0 && (
-        <Card title={`Tiempos según la edad · pasadas de ${selectedDistance} m`}>
+        <Card title={`Tiempos según la edad · ${selectedDistance} m`}>
           <div className="h-60">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={byAge} margin={{ left: 0, right: 12, top: 8 }}>
@@ -388,7 +471,7 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
         </Card>
       )}
 
-      {stats.declared && (
+      {isMainDistance && stats.declared && (
         <Card title="Tiempo declarado de 50 m libre vs. real">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <StatCard label="Declarado" value={<span className="font-mono">{formatSwimTime(stats.declared.declaredMs)}</span>} />
@@ -411,7 +494,7 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
         </Card>
       )}
 
-      {ranking && (
+      {isMainDistance && ranking && (
         <Card title="Ranking en pasadas de 50 m" actions={ranking.ageGroup ? <Badge tone="sky">Grupo: {ranking.ageGroup.label}</Badge> : undefined}>
           <div className="grid gap-3 md:grid-cols-2">
             <RankingLine title="Por mejor tiempo" metric={ranking.best50} />
@@ -425,6 +508,17 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
             Se compara con todos los nadadores del padrón que tienen pasadas de 50 m en postas; el grupo se define por la edad actual.
             {ranking.ageGroup && ` En su grupo hay ${ranking.swimmersInGroup} nadadores.`}
           </p>
+        </Card>
+      )}
+
+      {!isMainDistance && distances.some((d) => d.distanceMeters === MAIN_LEG_DISTANCE) && (ranking || stats.declared) && (
+        <Card>
+          <Empty>
+            El ranking y la comparación con el 50 m libre declarado solo se muestran al mirar pasadas de {MAIN_LEG_DISTANCE} m.{' '}
+            <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => setDistance(MAIN_LEG_DISTANCE)}>
+              Ver 50 m →
+            </button>
+          </Empty>
         </Card>
       )}
 
@@ -533,10 +627,12 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
         </Card>
       )}
 
-      {stats.legPoints.length > 0 && (
-        <Card title="Detalle de cada pasada">
+      {selectedLegs.length > 0 && (
+        <Card title={`Detalle de pasadas de ${selectedDistance} m`}>
           <details>
-            <summary className="cursor-pointer text-sm text-brand-700">Ver las {stats.legPoints.length} pasadas</summary>
+            <summary className="cursor-pointer text-sm text-brand-700">
+              Ver las {selectedLegs.length} pasadas de {selectedDistance} m
+            </summary>
             <Table>
               <thead className="bg-slate-50">
                 <tr>
@@ -545,19 +641,17 @@ export function SwimmerStatsPanel({ stats, ranking }: { stats: SwimmerStats; ran
                   <Th>Competencia</Th>
                   <Th>Equipo</Th>
                   <Th>Pasada</Th>
-                  <Th>Distancia</Th>
                   <Th>Tiempo</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {[...stats.legPoints].reverse().map((p, i) => (
+                {[...selectedLegs].reverse().map((p, i) => (
                   <tr key={i}>
                     <Td>{formatDate(p.competitionDate)}</Td>
                     <Td>{ageLabel(p.age)}</Td>
                     <Td>{p.competitionName}</Td>
                     <Td>{p.teamName}</Td>
                     <Td>{p.legNumber}</Td>
-                    <Td>{p.distanceMeters} m</Td>
                     <Td className="font-mono">{formatSwimTime(p.timeMs)}</Td>
                   </tr>
                 ))}
