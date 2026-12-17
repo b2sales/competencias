@@ -12,7 +12,8 @@ interface CompetitionWithCounts extends Competition {
 export function CompetitionsListPage() {
   const navigate = useNavigate();
   const [competitions, setCompetitions] = useState<CompetitionWithCounts[] | null>(null);
-  const [status, setStatus] = useState<string>('');
+  /** Por defecto: abiertas y cerradas (sin finalizadas). */
+  const [status, setStatus] = useState<string>('active');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,7 +31,12 @@ export function CompetitionsListPage() {
   }, []);
 
   const visible = useMemo(
-    () => (competitions ?? []).filter((c) => !status || c.status === status),
+    () =>
+      (competitions ?? []).filter((c) => {
+        if (status === 'active') return c.status === 'OPEN' || c.status === 'CLOSED';
+        if (!status) return true;
+        return c.status === status;
+      }),
     [competitions, status],
   );
 
@@ -79,11 +85,12 @@ export function CompetitionsListPage() {
         subtitle="Alta, edición, duplicación y baja de competencias"
         actions={
           <div className="flex items-center gap-3">
-            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-40">
-              <option value="">Todos los estados</option>
+            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-48">
+              <option value="active">Abiertas y cerradas</option>
               <option value="OPEN">Inscripción abierta</option>
               <option value="CLOSED">Cerrada</option>
               <option value="FINISHED">Finalizada</option>
+              <option value="">Todos los estados</option>
             </Select>
             <Link to="/admin/competencias/nueva">
               <Button>Nueva competencia</Button>
@@ -98,7 +105,11 @@ export function CompetitionsListPage() {
         {!competitions ? (
           <Spinner />
         ) : visible.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-500">No hay competencias todavía. Creá la primera.</p>
+          <p className="py-8 text-center text-sm text-slate-500">
+            {!competitions.length
+              ? 'No hay competencias todavía. Creá la primera.'
+              : 'Ninguna competencia coincide con el filtro. Probá con “Todos los estados”.'}
+          </p>
         ) : (
           <>
             <div className="space-y-3 md:hidden">
