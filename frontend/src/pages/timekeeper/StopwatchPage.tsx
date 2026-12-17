@@ -968,8 +968,8 @@ function TeamStopwatch({
     const s = localRef.current;
     const ts = Date.now();
     const live: LiveTeamState = {
-      postaElapsedMs: s.postaStartedAt ? Math.max(0, Math.min(ts - s.postaStartedAt, postaDurationMs)) : null,
-      legElapsedMs: s.legStartedAt ? Math.max(0, ts - s.legStartedAt) : null,
+      postaElapsedMs: s.postaStartedAt ? Math.max(0, Math.round(Math.min(ts - s.postaStartedAt, postaDurationMs))) : null,
+      legElapsedMs: s.legStartedAt ? Math.max(0, Math.round(ts - s.legStartedAt)) : null,
       closed: s.closed,
     };
     try {
@@ -1096,7 +1096,8 @@ function TeamStopwatch({
   function finishLeg() {
     if (!running || !currentMember || local.legStartedAt === null || timeUp) return;
     const ts = Date.now();
-    const timeMs = ts - local.legStartedAt;
+    // Entero: en series programadas el inicio de la pasada sale del reloj del servidor y puede tener decimales.
+    const timeMs = Math.max(0, Math.round(ts - local.legStartedAt));
     const leg: Leg = {
       legNumber: completed + 1,
       swimmerDni: currentMember.dni,
@@ -1122,7 +1123,9 @@ function TeamStopwatch({
   }
 
   function closePosta() {
-    const finishTimeMs = local.postaStartedAt ? Math.min(Date.now() - local.postaStartedAt, postaDurationMs) : null;
+    const finishTimeMs = local.postaStartedAt
+      ? Math.max(0, Math.round(Math.min(Date.now() - local.postaStartedAt, postaDurationMs)))
+      : null;
     commit(
       {
         ...local,

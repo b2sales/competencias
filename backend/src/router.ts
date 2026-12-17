@@ -186,6 +186,17 @@ export async function handleEvent(event: APIGatewayProxyEventV2): Promise<APIGat
   try {
     return await dispatch(event);
   } catch (error) {
-    return errorResponse(error);
+    const response = errorResponse(error);
+    if (response.statusCode && response.statusCode < 500) {
+      // Deja rastro de los rechazos (4xx) para poder diagnosticar errores que ve el usuario.
+      console.warn(
+        JSON.stringify({
+          rejected: response.statusCode,
+          route: `${event.requestContext?.http?.method ?? '?'} ${event.rawPath}`,
+          body: response.body,
+        }),
+      );
+    }
+    return response;
   }
 }

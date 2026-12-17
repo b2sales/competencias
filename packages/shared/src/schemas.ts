@@ -7,6 +7,14 @@ import { MAX_LANES } from './heats.js';
 
 const isoDate = z.string().refine(isIsoDate, 'Fecha inválida (formato AAAA-MM-DD)');
 
+/** Milisegundos: redondea los decimales (relojes sincronizados con el servidor) en vez de rechazarlos. */
+const millis = (max: number) =>
+  z
+    .number()
+    .finite()
+    .transform((v) => Math.round(v))
+    .pipe(z.number().int().min(0).max(max));
+
 /** Normaliza el DNI quitando puntos y espacios ("35.123.456" -> "35123456"). */
 export const dniSchema = z
   .string()
@@ -177,14 +185,14 @@ export const legSchema = z.object({
   legNumber: z.number().int().min(1).max(500),
   swimmerDni: dniSchema,
   distanceMeters: z.number().int().min(25).max(1500),
-  timeMs: z.number().int().min(0).max(60 * 60 * 1000 * 4),
+  timeMs: millis(60 * 60 * 1000 * 4),
 });
 
 export const legsPayloadSchema = z.object({
   legs: z.array(legSchema).max(500),
   extraMeters: z.number().int().min(0).max(1500).default(0),
   status: z.enum(['OK', 'DNS', 'DSQ']).default('OK'),
-  finishTimeMs: z.number().int().min(0).max(60 * 60 * 1000 * 4).nullable().optional(),
+  finishTimeMs: millis(60 * 60 * 1000 * 4).nullable().optional(),
 });
 
 export type LegsPayload = z.infer<typeof legsPayloadSchema>;
@@ -226,8 +234,8 @@ export const claimSchema = z.object({
 
 /** Latido del cronometrista: renueva la reserva y publica el estado en vivo. */
 export const liveStateSchema = z.object({
-  postaElapsedMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).nullable().default(null),
-  legElapsedMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).nullable().default(null),
+  postaElapsedMs: millis(24 * 60 * 60 * 1000).nullable().default(null),
+  legElapsedMs: millis(24 * 60 * 60 * 1000).nullable().default(null),
   closed: z.boolean().default(false),
 });
 

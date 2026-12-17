@@ -20,7 +20,8 @@ export class ServerClock {
   sample(serverNow: number, sentAt: number, receivedAt: number): void {
     const rtt = Math.max(0, receivedAt - sentAt);
     // El servidor midió la hora más o menos a mitad de camino.
-    const offset = serverNow - (sentAt + rtt / 2);
+    // Entero: los tiempos que se mandan al servidor se derivan de este desfase y deben ser milisegundos enteros.
+    const offset = Math.round(serverNow - (sentAt + rtt / 2));
     const stale = receivedAt - this.bestAt > RECALIBRATE_AFTER_MS;
     if (this.synced && !stale && rtt >= this.bestRttMs) return;
     if (!this.synced || Math.abs(offset - this.offsetMs) > MIN_ADJUST_MS) this.offsetMs = offset;
