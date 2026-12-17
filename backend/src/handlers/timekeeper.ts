@@ -1,7 +1,6 @@
 import {
   claimSchema,
   timekeeperTeamsSchema,
-  findHeatOfTeam,
   isTimekeepingWindowOpen,
   liveStateSchema,
   type Competition,
@@ -26,6 +25,7 @@ import {
 } from '../locks.js';
 import { isLockActive, liveAgeMs } from '../lockLogic.js';
 import { loadHeats } from '../heats.js';
+import { describeTeamHeat } from '../heatInfo.js';
 import { issueTicket, publish } from '../realtime.js';
 import {
   assertApproved,
@@ -140,26 +140,19 @@ export async function teacherRelease({ params, timekeeper }: Ctx) {
  */
 export async function teacherHeat({ params, timekeeper }: Ctx) {
   const competition = await assertTimekeeperAccess(params.id, timekeeper!);
-  await loadTeam(competition.id, params.teamId);
-  const serverNow = Date.now();
-  if (competition.type !== 'POSTA_AMERICANA') return ok({ scheduled: false, heat: null, serverNow });
-  const heats = await loadHeats(competition.id);
-  const heat = findHeatOfTeam(heats, params.teamId);
-  if (!heat) return ok({ scheduled: false, heat: null, serverNow });
-  const entry = heat.lanes.find((l) => l.teamId === params.teamId);
-  return ok({
-    scheduled: true,
-    heat: {
-      id: heat.id,
-      order: heat.order,
-      name: heat.name ?? null,
-      startTime: heat.startTime,
-      status: heat.status,
-      startedAt: heat.startedAt,
-      lane: entry?.lane ?? null,
-    },
-    serverNow,
-  });
+  return heatInfoForTeam(competition, params.teamId);
+}
+
+/** Lo mismo para el organizador: su pantalla de cronómetro sigue la largada de la serie igual que la del celular. */
+export async function organizerHeat({ params }: Ctx) {
+  const competition = await loadCompetition(params.id);
+  return heatInfoForTeam(competition, params.teamId);
+}
+
+async function heatInfoForTeam(competition: Competition, teamId: string) {
+  await loadTeam(competition.id, teamId);
+  const heats = competition.type === 'POSTA_AMERICANA' ? await loadHeats(competition.id) : [];
+  return ok(describeTeamHeat(competition.type, heats, teamId, Date.now()));
 }
 
 /** Ticket de un solo uso para abrir el WebSocket del cronometrista. */

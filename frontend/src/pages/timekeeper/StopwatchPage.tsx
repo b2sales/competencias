@@ -174,6 +174,16 @@ export function teacherPaths(competitionId: string): Paths {
   };
 }
 
+/** Equipo con el que abre la pantalla: el de la serie en marcha o, si no hay, el de la próxima serie. */
+function defaultTeamId(teams: ViewTeam[]): string {
+  const running = teams.find((t) => t.schedule?.status === 'RUNNING');
+  if (running) return running.id;
+  const pending = teams
+    .filter((t) => t.schedule?.status === 'PENDING')
+    .sort((a, b) => (a.schedule?.order ?? 0) - (b.schedule?.order ?? 0))[0];
+  return (pending ?? teams[0]).id;
+}
+
 export function StopwatchPage({ mode }: Props) {
   const { id = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -187,6 +197,7 @@ export function StopwatchPage({ mode }: Props) {
       locks: `${base}/locks`,
       order: (teamId: string) => `${base}/teams/${teamId}/order`,
       legs: (teamId: string) => `${base}/teams/${teamId}/legs`,
+      heat: (teamId: string) => `${base}/teams/${teamId}/heat`,
     };
   }, [mode, id]);
 
@@ -220,7 +231,7 @@ export function StopwatchPage({ mode }: Props) {
   useEffect(() => {
     if (!view || view.teams.length === 0) return;
     if (!teamId || !view.teams.some((t) => t.id === teamId)) {
-      setTeamId(view.teams[0].id);
+      setTeamId(defaultTeamId(view.teams));
     }
   }, [view, teamId]);
 
@@ -306,21 +317,102 @@ export function StopwatchPage({ mode }: Props) {
                   tiempos igual, pero evitá pisar lo que está cargando.
                 </Alert>
               )}
-              <TeamStopwatch
+              <OrganizerTeamGate
                 key={team.id}
-                mode={mode}
-                readOnly={false}
                 competition={view.competition}
                 team={team}
                 paths={paths}
                 now={now}
-                onReordered={load}
+                onReload={load}
               />
             </>
           )}
         </>
       )}
     </div>
+  );
+}
+
+/* ------------------- Cronómetro del organizador (sin reserva) ---------------- */
+
+/**
+ * Pantalla del organizador: no reserva el equipo, pero igual sigue la largada de la serie. Si la serie está
+ * pendiente espera; cuando largó, el reloj sale de `startedAt` (igual que en el celular del cronometrista).
+ * Sin serie programada queda el cronómetro manual de siempre.
+ */
+function OrganizerTeamGate({
+  competition,
+  team,
+  paths,
+  now,
+  onReload,
+}: {
+  competition: PublicCompetition;
+  team: ViewTeam;
+  paths: Paths;
+  now: number;
+  onReload: () => Promise<void> | void;
+}) {
+  const [heatInfo, setHeatInfo] = useState<HeatPayload | null>(null);
+  // Largada para la que ya se recargaron los datos del equipo.
+  const [freshFor, setFreshFor] = useState<number | null>(null);
+
+  async function loadHeat() {
+    try {
+      setHeatInfo(await api.get<HeatPayload>(paths.heat!(team.id)));
+    } catch {
+      // Se reintenta en la próxima consulta; sin dato queda el cronómetro manual.
+      setHeatInfo((current) => current ?? { scheduled: false, heat: null, serverNow: Date.now() });
+    }
+  }
+  const refreshHeat = useThrottledCallback(loadHeat, 500);
+
+  const { connected } = useRealtime({
+    competitionId: competition.id,
+    role: 'organizer',
+    onMessage: (message) => {
+      if (message.type === 'heat') refreshHeat();
+    },
+    onConnected: refreshHeat,
+  });
+  usePolling(refreshHeat, connected ? POLL_CONNECTED_MS : HEAT_POLL_MS);
+
+  const scheduledHeat = heatInfo?.scheduled ? heatInfo.heat : null;
+  const waiting = scheduledHeat?.status === 'PENDING';
+  const startedAt = scheduledHeat && scheduledHeat.status !== 'PENDING' ? scheduledHeat.startedAt : null;
+
+  // Al largar la serie se recargan los equipos: la vista pudo abrirse antes y traer pasadas viejas.
+  useEffect(() => {
+    if (startedAt === null) return;
+    let cancelled = false;
+    Promise.resolve(onReload()).finally(() => {
+      if (!cancelled) setFreshFor(startedAt);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startedAt]);
+
+  if (!heatInfo) return <Spinner label="Consultando la serie…" />;
+  if (waiting && scheduledHeat) {
+    return <WaitingForStart teamName={team.name} heat={scheduledHeat} liveConnected={connected} organizer />;
+  }
+  if (startedAt !== null && freshFor !== startedAt) return <Spinner label="Sincronizando con la largada…" />;
+
+  return (
+    <TeamStopwatch
+      key={`${team.id}:${startedAt ?? 'manual'}`}
+      mode="organizer"
+      readOnly={false}
+      competition={competition}
+      team={team}
+      paths={paths}
+      now={now}
+      schedule={startedAt !== null ? { startedAt } : undefined}
+      onReordered={onReload}
+      lane={scheduledHeat?.lane ?? team.schedule?.lane ?? null}
+    />
   );
 }
 
@@ -610,18 +702,23 @@ function WaitingForStart({
   teamName,
   heat,
   liveConnected,
-  wakeSupported,
+  wakeSupported = true,
+  organizer = false,
 }: {
   teamName: string;
   heat: NonNullable<HeatPayload['heat']>;
   liveConnected: boolean;
-  wakeSupported: boolean;
+  wakeSupported?: boolean;
+  /** Lo ve el organizador: la largada se da desde "En vivo". */
+  organizer?: boolean;
 }) {
   return (
     <Card className="ring-2 ring-brand-300">
       <div className="space-y-4 py-6 text-center">
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{teamName}</p>
-        <p className="text-3xl font-extrabold text-slate-900">Esperando la largada del organizador</p>
+        <p className="text-3xl font-extrabold text-slate-900">
+          {organizer ? 'Esta serie todavía no largó' : 'Esperando la largada del organizador'}
+        </p>
         <div className="mx-auto inline-flex flex-col gap-1 rounded-2xl bg-brand-50 px-8 py-4">
           <p className="text-lg font-semibold text-brand-800">
             {heat.name || (heat.startTime ? `Serie ${heat.startTime}` : `Serie ${heat.order}`)}
@@ -629,8 +726,9 @@ function WaitingForStart({
           <p className="text-5xl font-extrabold text-navy">{heat.lane ? `Carril ${heat.lane}` : 'Carril a sortear'}</p>
         </div>
         <p className="text-sm text-slate-500">
-          El cronómetro arranca solo cuando el organizador inicia la serie. Vos solo marcás “Llegó” cada vez que termina un
-          nadador. Dejá esta pantalla abierta.
+          {organizer
+            ? 'Iniciá la serie desde la pestaña “En vivo”: el cronómetro de esta pantalla arranca solo y ahí marcás “Llegó” cada vez que termina un nadador.'
+            : 'El cronómetro arranca solo cuando el organizador inicia la serie. Vos solo marcás “Llegó” cada vez que termina un nadador. Dejá esta pantalla abierta.'}
         </p>
         <p className={`text-xs font-medium ${liveConnected ? 'text-emerald-600' : 'text-amber-600'}`}>
           {liveConnected ? '● En vivo' : '● Conectando… (consultando cada pocos segundos)'}

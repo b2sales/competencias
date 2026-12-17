@@ -102,6 +102,7 @@ const routes: Route[] = [
   compile('DELETE', '/api/competitions/:id/teams/:teamId/lock', 'organizer', timekeeper.organizerReleaseLock),
   compile('PUT', '/api/competitions/:id/teams/:teamId/order', 'organizer', timekeeper.organizerSetOrder),
   compile('PUT', '/api/competitions/:id/teams/:teamId/legs', 'organizer', timekeeper.organizerSaveLegs),
+  compile('GET', '/api/competitions/:id/teams/:teamId/heat', 'organizer', timekeeper.organizerHeat),
 
   // Programación y gestión en vivo (solo posta americana)
   compile('GET', '/api/competitions/:id/schedule', 'organizer', schedule.getSchedule),
