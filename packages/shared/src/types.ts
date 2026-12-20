@@ -243,6 +243,14 @@ export interface LiveBoardTimekeeper {
   lastBeatAgeMs: number;
 }
 
+/** Pasada ya nadada, para el seguimiento en vivo (sin DNI). */
+export interface LiveBoardLeg {
+  legNumber: number;
+  swimmerName: string;
+  distanceMeters: number;
+  timeMs: number;
+}
+
 export interface LiveBoardTeam {
   teamId: string;
   name: string;
@@ -252,20 +260,24 @@ export interface LiveBoardTeam {
   lane: number | null;
   distanceMeters: number;
   legsCount: number;
+  /** Pasadas en orden, de la primera a la última. */
+  legs: LiveBoardLeg[];
   /** Nadador que está en el agua o sale ahora. */
   currentSwimmer: string | null;
   lastLeg: { swimmerName: string; timeMs: number } | null;
   /** La posta ya está cerrada. */
   closed: boolean;
   timekeeper: LiveBoardTimekeeper | null;
-  /** Puesto parcial dentro de su categoría. */
+  /** Puesto mostrado: el oficial si el organizador lo cargó; si no, el parcial de su categoría. */
   position: number | null;
+  /** El puesto viene de la carga oficial, no del ranking por metros. */
+  officialPosition: boolean;
 }
 
 export interface LiveBoardRankingGroup {
   key: string;
   label: string;
-  teams: { teamId: string; name: string; distanceMeters: number; position: number; closed: boolean }[];
+  teams: { teamId: string; name: string; distanceMeters: number; position: number; officialPosition: boolean; closed: boolean }[];
 }
 
 /** Aviso en tiempo real por WebSocket: solo dice qué cambió, el cliente vuelve a pedir los datos. */

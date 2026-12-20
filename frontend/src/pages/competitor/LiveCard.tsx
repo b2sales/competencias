@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { formatSwimTime, type MeLiveCompetition } from '@competencias/shared';
 import { Badge, Card } from '../../components/ui';
 import { formatDate, formatMeters } from '../../format';
+import { LiveLegList } from '../../components/LiveLegList';
 import { serverClock } from '../../serverClock';
 
 /** mm:ss (o h:mm:ss) para la cuenta regresiva. */
@@ -63,6 +64,16 @@ export function LiveCard({ live, connected }: { live: MeLiveCompetition; connect
     `Seguí en vivo ${team ? `a ${team.name} en ` : ''}${live.name}: ${liveUrl}`,
   )}`;
   const heatName = heat ? heat.name || (heat.startTime ? `Serie ${heat.startTime}` : `Serie ${heat.order}`) : null;
+  // La serie puede seguir pendiente aunque los tiempos ya se hayan cargado y la posta esté cerrada.
+  const heatLabel =
+    heat?.status === 'RUNNING'
+      ? 'Corriendo'
+      : heat?.status === 'FINISHED' || board?.closed
+        ? 'Finalizada'
+        : (board?.legsCount ?? 0) > 0
+          ? 'Corriendo'
+          : 'Esperando la largada';
+  const heatTone = heatLabel === 'Corriendo' ? 'green' : heatLabel === 'Finalizada' ? 'slate' : 'amber';
 
   return (
     <Card className="ring-2 ring-brand-300">
@@ -90,9 +101,7 @@ export function LiveCard({ live, connected }: { live: MeLiveCompetition; connect
 
         {heat && (
           <div className="flex flex-wrap items-center gap-3">
-            <Badge tone={heat.status === 'RUNNING' ? 'green' : heat.status === 'FINISHED' ? 'slate' : 'amber'}>
-              {heat.status === 'RUNNING' ? 'Corriendo' : heat.status === 'FINISHED' ? 'Finalizada' : 'Esperando la largada'}
-            </Badge>
+            <Badge tone={heatTone}>{heatLabel}</Badge>
             <span className="font-semibold text-slate-900">{heatName}</span>
             <span className="rounded-lg bg-brand-50 px-3 py-1 text-lg font-extrabold text-navy">
               {heat.lane ? `Carril ${heat.lane}` : 'Carril a sortear'}
@@ -109,7 +118,7 @@ export function LiveCard({ live, connected }: { live: MeLiveCompetition; connect
           </div>
         )}
 
-        {board && heat && heat.status !== 'PENDING' && (
+        {board && heat && (heat.status !== 'PENDING' || board.closed || board.legsCount > 0) && (
           <>
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="rounded-xl bg-slate-50 p-3">
@@ -121,7 +130,7 @@ export function LiveCard({ live, connected }: { live: MeLiveCompetition; connect
                 <p className="text-xl font-bold text-slate-900">{board.legsCount}</p>
               </div>
               <div className="rounded-xl bg-slate-50 p-3">
-                <p className="text-xs text-slate-500">Puesto{board.partial ? ' parcial' : ''}</p>
+                <p className="text-xs text-slate-500">{board.officialPosition ? 'Puesto oficial' : `Puesto${board.partial ? ' parcial' : ''}`}</p>
                 <p className="text-xl font-bold text-slate-900">{board.position ? `${board.position}°` : '—'}</p>
               </div>
             </div>
@@ -139,6 +148,7 @@ export function LiveCard({ live, connected }: { live: MeLiveCompetition; connect
                 </span>
               )}
             </p>
+            <LiveLegList legs={board.legs} />
 
             {board.ranking.length > 1 && (
               <div>

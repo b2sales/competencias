@@ -4,6 +4,7 @@ import { sortByLane, type PublicLiveBoard } from '@competencias/shared';
 import { api, errorMessage } from '../../api';
 import { Alert, Badge, Card, Spinner } from '../../components/ui';
 import { formatDate, formatMeters, heatTitle } from '../../format';
+import { LiveLegList } from '../../components/LiveLegList';
 import { usePolling, useThrottledCallback } from '../../hooks';
 import { POLL_CONNECTED_MS, POLL_DISCONNECTED_MS, useRealtime } from '../../realtime';
 import { serverClock } from '../../serverClock';
@@ -113,48 +114,60 @@ export function PublicLivePage() {
 
         {heatsWithTeams.map((heat) => {
           const index = heats.findIndex((h) => h.id === heat.id);
+          const heatTeams = heat.lanes.map((entry) => teamById.get(entry.teamId)).filter((team) => team !== undefined);
+          // La serie puede seguir pendiente aunque ya haya pasadas o todas las postas estén cerradas.
+          const heatLabel =
+            heat.status === 'RUNNING'
+              ? 'Corriendo'
+              : heat.status === 'FINISHED' || (heatTeams.length > 0 && heatTeams.every((team) => team.closed))
+                ? 'Finalizada'
+                : heatTeams.some((team) => team.legsCount > 0)
+                  ? 'Corriendo'
+                  : 'Próxima';
+          const heatTone = heatLabel === 'Corriendo' ? 'green' : heatLabel === 'Finalizada' ? 'slate' : 'amber';
           return (
-            <Card key={heat.id} className={heat.status === 'RUNNING' ? 'ring-2 ring-emerald-400' : ''}>
+            <Card key={heat.id} className={heatLabel === 'Corriendo' ? 'ring-2 ring-emerald-400' : ''}>
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="font-semibold text-slate-900">{heatTitle(heat, index)}</h2>
-                <Badge tone={heat.status === 'RUNNING' ? 'green' : heat.status === 'FINISHED' ? 'slate' : 'amber'}>
-                  {heat.status === 'RUNNING' ? 'Corriendo' : heat.status === 'FINISHED' ? 'Finalizada' : 'Próxima'}
-                </Badge>
+                <Badge tone={heatTone}>{heatLabel}</Badge>
               </div>
               <ul className="space-y-2">
                 {sortByLane(heat.lanes).map((entry) => {
                   const team = teamById.get(entry.teamId);
                   if (!team) return null;
                   const mine = highlighted === team.teamId;
-                  const started = heat.status !== 'PENDING';
+                  const started = heat.status !== 'PENDING' || Boolean(team.closed) || team.legsCount > 0;
                   return (
                     <li
                       key={entry.teamId}
-                      className={`flex items-center gap-3 rounded-xl p-3 ring-1 ${mine ? 'bg-brand-50 ring-brand-400' : 'bg-slate-50 ring-slate-200'}`}
+                      className={`rounded-xl p-3 ring-1 ${mine ? 'bg-brand-50 ring-brand-400' : 'bg-slate-50 ring-slate-200'}`}
                     >
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-xl font-extrabold text-white">
-                        {entry.lane ?? '?'}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-semibold text-slate-900">{team.name}</p>
-                        <p className="truncate text-xs text-slate-500">
-                          {team.ageCategoryName ?? ''}
-                          {started && team.currentSwimmer && !team.closed ? ` · Nada: ${team.currentSwimmer}` : ''}
-                          {team.closed ? ' · Terminó' : ''}
-                        </p>
-                      </div>
-                      {started && (
-                        <div className="text-right">
-                          <p className="font-mono text-xl font-extrabold tabular-nums text-emerald-600">
-                            {formatMeters(team.distanceMeters)}
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-xl font-extrabold text-white">
+                          {entry.lane ?? '?'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-semibold text-slate-900">{team.name}</p>
+                          <p className="truncate text-xs text-slate-500">
+                            {team.ageCategoryName ?? ''}
+                            {started && team.currentSwimmer && !team.closed ? ` · Nada: ${team.currentSwimmer}` : ''}
+                            {team.closed ? ' · Terminó' : ''}
                           </p>
-                          {team.position && (
-                            <p className="text-xs text-slate-500">
-                              {team.position}° {board.partial ? 'parcial' : ''}
-                            </p>
-                          )}
                         </div>
-                      )}
+                        {started && (
+                          <div className="text-right">
+                            <p className="font-mono text-xl font-extrabold tabular-nums text-emerald-600">
+                              {formatMeters(team.distanceMeters)}
+                            </p>
+                            {team.position && (
+                              <p className="text-xs text-slate-500">
+                                {team.position}° {team.officialPosition ? 'oficial' : board.partial ? 'parcial' : ''}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {started && <LiveLegList legs={team.legs} />}
                     </li>
                   );
                 })}

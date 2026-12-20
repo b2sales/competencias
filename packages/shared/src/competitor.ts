@@ -173,10 +173,12 @@ export interface MeLiveCompetition {
     legsCount: number;
     currentSwimmer: string | null;
     lastLeg: { swimmerName: string; timeMs: number } | null;
+    legs: { legNumber: number; swimmerName: string; distanceMeters: number; timeMs: number }[];
     closed: boolean;
     position: number | null;
+    officialPosition: boolean;
     categoryLabel: string | null;
-    ranking: { teamId: string; name: string; distanceMeters: number; position: number; closed: boolean; mine: boolean }[];
+    ranking: { teamId: string; name: string; distanceMeters: number; position: number; officialPosition: boolean; closed: boolean; mine: boolean }[];
     partial: boolean;
   } | null;
 }

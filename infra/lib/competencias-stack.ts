@@ -177,6 +177,28 @@ export class CompetenciasStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
+    /* --------------------------- Medios de la competencia ---------------- */
+
+    // Fotos y videos: el celular sube directo a S3 con una URL firmada. El bucket no es público.
+    const mediaBucket = new s3.Bucket(this, 'MediaBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      cors: [
+        {
+          allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.HEAD],
+          allowedOrigins: [
+            'http://localhost:5173',
+            ...(props.domainName ? [`https://${props.domainName}`] : []),
+          ],
+          allowedHeaders: ['*'],
+          exposedHeaders: ['ETag', 'Content-Type', 'Content-Length'],
+          maxAge: 3600,
+        },
+      ],
+    });
+
     /* ------------------------------ Lambda ------------------------------ */
 
     const apiLogGroup = new logs.LogGroup(this, 'ApiFunctionLogs', {
@@ -195,6 +217,7 @@ export class CompetenciasStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         SESSION_SECRET_ARN: sessionSecret.secretArn,
+        MEDIA_BUCKET: mediaBucket.bucketName,
         NODE_OPTIONS: '--enable-source-maps',
       },
       bundling: {
@@ -210,6 +233,7 @@ export class CompetenciasStack extends cdk.Stack {
 
     table.grantReadWriteData(apiFunction);
     sessionSecret.grantRead(apiFunction);
+    mediaBucket.grantReadWrite(apiFunction);
 
     /* ---------------------- WebSocket (avisos en vivo) ------------------- */
 
@@ -375,6 +399,15 @@ export class CompetenciasStack extends cdk.Stack {
       },
     });
 
+    // El sitio también se abre por el dominio de CloudFront, además del dominio propio.
+    mediaBucket.addCorsRule({
+      allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.HEAD],
+      allowedOrigins: [`https://${distribution.distributionDomainName}`],
+      allowedHeaders: ['*'],
+      exposedHeaders: ['ETag', 'Content-Type', 'Content-Length'],
+      maxAge: 3600,
+    });
+
     if (customDomain) {
       const target = route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(distribution));
       new route53.ARecord(this, 'SiteAliasRecord', {
@@ -420,5 +453,6 @@ export class CompetenciasStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ApiUrl', { value: httpApi.apiEndpoint });
     new cdk.CfnOutput(this, 'WebSocketUrl', { value: webSocketStage.url });
     new cdk.CfnOutput(this, 'TableName', { value: table.tableName });
+    new cdk.CfnOutput(this, 'MediaBucketName', { value: mediaBucket.bucketName });
   }
 }

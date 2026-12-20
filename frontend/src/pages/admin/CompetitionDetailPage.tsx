@@ -12,8 +12,9 @@ import { TimekeepersTab } from './tabs/TimekeepersTab';
 import { StatsTab } from './tabs/StatsTab';
 import { ScheduleTab } from './tabs/ScheduleTab';
 import { LiveTab } from './tabs/LiveTab';
+import { CompetitionGallery } from '../../components/CompetitionGallery';
 
-type TabKey = 'afiche' | 'inscriptos' | 'equipos' | 'programacion' | 'envivo' | 'cronometristas' | 'resultados' | 'estadisticas';
+type TabKey = 'afiche' | 'inscriptos' | 'equipos' | 'programacion' | 'envivo' | 'cronometristas' | 'resultados' | 'estadisticas' | 'galeria';
 
 interface TabGroup {
   label: string;
@@ -48,6 +49,7 @@ function tabGroups(competition: Competition | null): TabGroup[] {
       tabs: [
         { key: 'resultados', label: 'Resultados y tiempos' },
         { key: 'estadisticas', label: 'Estadísticas' },
+        { key: 'galeria', label: 'Galería' },
       ],
     },
   ];
@@ -208,6 +210,12 @@ export function CompetitionDetailPage() {
       {tab === 'resultados' && <ResultsTab competition={competition} />}
       {tab === 'cronometristas' && <TimekeepersTab competition={competition} onSaved={setCompetition} />}
       {tab === 'estadisticas' && <StatsTab competitionId={competition.id} />}
+      {tab === 'galeria' && (
+        <CompetitionGallery
+          base={`/api/competitions/${competition.id}/media`}
+          sharePath={`/admin/competencias/${competition.id}?tab=galeria`}
+        />
+      )}
     </>
   );
 }

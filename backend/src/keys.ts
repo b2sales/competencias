@@ -17,6 +17,7 @@ export const keys = {
   teamLock: (compId: string, teamId: string) => ({ PK: `COMP#${compId}`, SK: `LOCK#TEAM#${teamId}` }),
   /** Serie (heat) de una posta americana. */
   heat: (compId: string, heatId: string) => ({ PK: `COMP#${compId}`, SK: `HEAT#${heatId}` }),
+  media: (compId: string, mediaId: string) => ({ PK: `COMP#${compId}`, SK: `MEDIA#${mediaId}` }),
   /** Aprobación del organizador para un cronometrista (por competencia y sesión). */
   timekeeperApproval: (compId: string, sessionId: string) => ({
     PK: `COMP#${compId}`,
@@ -58,6 +59,7 @@ export const prefixes = {
   teamResult: 'RES#TEAM#',
   lock: 'LOCK#TEAM#',
   heat: 'HEAT#',
+  media: 'MEDIA#',
   wsConnection: 'WS#',
   timekeeperApproval: 'TKAPPROVAL#',
   gsiRegistration: 'REG#',

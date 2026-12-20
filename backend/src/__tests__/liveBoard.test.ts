@@ -106,7 +106,25 @@ describe('tablero en vivo', () => {
     expect(row.currentSwimmer).toBe('Beto X');
     expect(row.lastLeg).toEqual({ swimmerName: 'Ana X', timeMs: 40_000 });
     expect(row.legsCount).toBe(1);
+    expect(row.legs).toEqual([{ legNumber: 1, swimmerName: 'Ana X', distanceMeters: 50, timeMs: 40_000 }]);
     expect(row.lane).toBe(1);
+  });
+
+  it('lista las pasadas en orden con el nombre del integrante', () => {
+    const board = buildLiveBoardData({
+      now: NOW,
+      heats: [heat('h1', 'RUNNING', ['a'])],
+      teams: teams.slice(0, 1),
+      results: new Map([['a', result('a', 3, 150)]]),
+      locks: new Map(),
+      teamAgeCategories: categories,
+    });
+    const row = board.teams.find((t) => t.teamId === 'a')!;
+    expect(row.legs.map((l) => [l.legNumber, l.swimmerName])).toEqual([
+      [1, 'Ana X'],
+      [2, 'Beto X'],
+      [3, 'Ana X'],
+    ]);
   });
 
   it('muestra al cronometrista solo mientras la reserva está vigente', () => {
@@ -166,5 +184,20 @@ describe('tablero en vivo', () => {
       teamAgeCategories: categories,
     });
     expect(board.ranking[0].teams.map((t) => t.teamId)).toEqual(['b', 'a']);
+  });
+
+  it('usa el puesto oficial cargado por el organizador', () => {
+    const board = buildLiveBoardData({
+      now: NOW,
+      heats: [heat('h1', 'PENDING', ['a'])],
+      teams: teams.slice(0, 1),
+      results: new Map([['a', result('a', 2, 100, { closed: true, manualPosition: 6 })]]),
+      locks: new Map(),
+      teamAgeCategories: categories,
+    });
+    const row = board.teams.find((t) => t.teamId === 'a')!;
+    expect(row.position).toBe(6);
+    expect(row.officialPosition).toBe(true);
+    expect(board.ranking[0].teams[0]).toMatchObject({ teamId: 'a', position: 6, officialPosition: true });
   });
 });

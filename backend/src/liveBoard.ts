@@ -22,6 +22,8 @@ export interface BoardResult {
   timeMs: number | null;
   status: ResultStatus;
   closed?: boolean;
+  /** Puesto oficial cargado por el organizador. Si está, reemplaza al ranking por metros. */
+  manualPosition?: number | null;
 }
 
 export interface BoardInput {
@@ -35,7 +37,7 @@ export interface BoardInput {
 
 function swimmerName(team: Team, dni: string): string {
   const member = team.members.find((m) => m.dni === dni);
-  return member ? `${member.firstName} ${member.lastName}` : dni;
+  return member ? `${member.firstName} ${member.lastName}` : 'Nadador';
 }
 
 /** Arma las filas por equipo del tablero y el ranking parcial por categoría. Lógica pura (sin AWS). */
@@ -65,6 +67,12 @@ export function buildLiveBoardData(input: BoardInput): {
       lane: entry?.lane ?? null,
       distanceMeters: result?.distanceMeters ?? 0,
       legsCount: legs.length,
+      legs: legs.map((leg) => ({
+        legNumber: leg.legNumber,
+        swimmerName: swimmerName(team, leg.swimmerDni),
+        distanceMeters: leg.distanceMeters,
+        timeMs: leg.timeMs,
+      })),
       currentSwimmer: currentDni ? swimmerName(team, currentDni) : null,
       lastLeg: last ? { swimmerName: swimmerName(team, last.swimmerDni), timeMs: last.timeMs } : null,
       closed,
@@ -76,6 +84,7 @@ export function buildLiveBoardData(input: BoardInput): {
           }
         : null,
       position: null,
+      officialPosition: false,
     };
   });
 
@@ -100,7 +109,15 @@ export function buildLiveBoardData(input: BoardInput): {
       };
     }),
   );
-  for (const row of participating) row.position = ranks[row.teamId]?.positionInCategory ?? null;
+  for (const row of participating) {
+    const official = results.get(row.teamId)?.manualPosition;
+    if (official != null && official > 0) {
+      row.position = official;
+      row.officialPosition = true;
+    } else {
+      row.position = ranks[row.teamId]?.positionInCategory ?? null;
+    }
+  }
 
   const groups = new Map<string, { sort: number; label: string; items: LiveBoardRankingGroup['teams'] }>();
   for (const row of participating) {
@@ -120,6 +137,7 @@ export function buildLiveBoardData(input: BoardInput): {
       name: row.name,
       distanceMeters: row.distanceMeters,
       position: row.position,
+      officialPosition: row.officialPosition,
       closed: row.closed,
     });
     groups.set(key, group);

@@ -40,6 +40,7 @@ import {
   saveTeamPosition,
   stripKeys,
 } from '../domain.js';
+import { deleteCompetitionMedia } from '../mediaStore.js';
 import { deleteItem, getItem, isConditionalCheckFailed, putItem, queryGsi1, updateFields } from '../db.js';
 import { gsi, keys } from '../keys.js';
 import { conflict, noContent, ok, unprocessable } from '../http.js';
@@ -163,6 +164,7 @@ export async function updateCompetition({ params, body }: Ctx) {
 
 export async function deleteCompetition({ params }: Ctx) {
   const competition = await loadCompetition(params.id);
+  await deleteCompetitionMedia(params.id);
   await deleteCompetitionCascade(params.id);
   if (competition.timekeeperCode) await removeTimekeeperCode(competition.timekeeperCode);
   return noContent();

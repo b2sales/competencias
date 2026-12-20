@@ -8,6 +8,7 @@ import { buildResultsView, loadCompetition, loadRegistrations, stripKeys } from 
 import { queryGsi1 } from '../db.js';
 import { buildStatsFromHistory, loadSwimmerHistory } from '../swimmerHistory.js';
 import { loadRankingRows } from '../swimmerRanking.js';
+import { loadCompetitionLegs, parseDistanceQuery } from '../competitionLegs.js';
 import { gsi, prefixes } from '../keys.js';
 import { notFound, ok } from '../http.js';
 
@@ -49,6 +50,12 @@ export async function competitionStats({ params }: Ctx) {
 function isFiftyMeters(competition: Competition, eventId: string): boolean {
   if (competition.type === 'POSTA_AMERICANA') return false;
   return competition.events.some((e) => e.id === eventId && e.kind === 'INDIVIDUAL' && e.distanceMeters === 50);
+}
+
+/** Pasadas, promedio y ranking de una competencia (vista del organizador). */
+export async function competitionLegs({ params, query }: Ctx) {
+  const competition = await loadCompetition(params.id);
+  return ok(await loadCompetitionLegs(competition, parseDistanceQuery(query.distancia), null));
 }
 
 /** Listado de nadadores conocidos (por DNI). */

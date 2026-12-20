@@ -5,6 +5,7 @@ import { formatSwimTime, legTimeSummary } from '@competencias/shared';
 import { api, errorMessage } from '../../../api';
 import { Alert, Badge, Card, Spinner, StatCard, Table, Td, Th } from '../../../components/ui';
 import { formatMeters, genderCategoryLabel, ordinal, resultStatusLabel } from '../../../format';
+import { CompetitionLegsPanel } from '../../../components/CompetitionLegsPanel';
 
 interface CompetitionStats {
   results: {
@@ -42,6 +43,7 @@ export function StatsTab({ competitionId }: { competitionId: string }) {
 
   return (
     <div className="space-y-6">
+      <CompetitionLegsPanel path={`/api/stats/competitions/${competitionId}/legs`} />
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <StatCard label="Inscriptos" value={stats.registrationsTotal} />
         <StatCard label="Categorías con inscriptos" value={chartData.length} />

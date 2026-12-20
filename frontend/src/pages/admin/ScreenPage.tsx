@@ -178,7 +178,7 @@ export function ScreenPage() {
                 </p>
                 <p className="truncate text-lg text-slate-400">
                   {team.ageCategoryName ?? ''}
-                  {running && team.position ? ` · ${team.position}° en su categoría` : ''}
+                  {running && team.position ? ` · ${team.position}° ${team.officialPosition ? 'oficial' : 'en su categoría'}` : ''}
                 </p>
               </div>
             );

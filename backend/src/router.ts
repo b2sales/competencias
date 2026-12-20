@@ -11,6 +11,7 @@ import * as swimmers from './handlers/swimmers.js';
 import * as schedule from './handlers/schedule.js';
 import * as stats from './handlers/stats.js';
 import * as me from './handlers/me.js';
+import * as media from './handlers/media.js';
 
 /**
  * Autenticación por grupo de rutas:
@@ -69,6 +70,11 @@ const routes: Route[] = [
   compile('PUT', '/api/me/profile', 'competitor', me.updateMyProfile),
   compile('GET', '/api/me/dashboard', 'competitor', me.getDashboard),
   compile('GET', '/api/me/live', 'competitor', me.getLive),
+  compile('GET', '/api/me/competitions/:id/legs', 'competitor', me.getCompetitionLegs),
+  compile('GET', '/api/me/competitions/:id/media', 'competitor', media.listMedia),
+  compile('POST', '/api/me/competitions/:id/media', 'competitor', media.startMediaUpload),
+  compile('POST', '/api/me/competitions/:id/media/:mediaId/complete', 'competitor', media.completeMediaUpload),
+  compile('DELETE', '/api/me/competitions/:id/media/:mediaId', 'competitor', media.deleteMedia),
   compile('POST', '/api/me/competitions/:id/ws-ticket', 'competitor', me.competitorWsTicket),
 
   // Organizador (Cognito, grupo organizadores)
@@ -77,6 +83,10 @@ const routes: Route[] = [
   compile('GET', '/api/competitions/:id', 'organizer', competitions.getCompetition),
   compile('PUT', '/api/competitions/:id', 'organizer', competitions.updateCompetition),
   compile('DELETE', '/api/competitions/:id', 'organizer', competitions.deleteCompetition),
+  compile('GET', '/api/competitions/:id/media', 'organizer', media.listMedia),
+  compile('POST', '/api/competitions/:id/media', 'organizer', media.startMediaUpload),
+  compile('POST', '/api/competitions/:id/media/:mediaId/complete', 'organizer', media.completeMediaUpload),
+  compile('DELETE', '/api/competitions/:id/media/:mediaId', 'organizer', media.deleteMedia),
   compile('POST', '/api/competitions/:id/timekeeper-code', 'organizer', competitions.regenerateTimekeeperCode),
 
   compile('GET', '/api/competitions/:id/registrations', 'organizer', competitions.listRegistrations),
@@ -116,6 +126,7 @@ const routes: Route[] = [
   compile('POST', '/api/competitions/:id/ws-ticket', 'organizer', schedule.organizerWsTicket),
 
   compile('GET', '/api/stats/competitions/:id', 'organizer', stats.competitionStats),
+  compile('GET', '/api/stats/competitions/:id/legs', 'organizer', stats.competitionLegs),
   compile('GET', '/api/stats/swimmers', 'organizer', stats.swimmersList),
   compile('GET', '/api/stats/swimmers/ranking', 'organizer', stats.swimmersRanking),
   compile('GET', '/api/stats/swimmers/:dni', 'organizer', stats.swimmerDetail),

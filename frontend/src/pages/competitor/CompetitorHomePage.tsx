@@ -8,23 +8,50 @@ import {
   type MeStatus,
 } from '@competencias/shared';
 import { api, errorMessage } from '../../api';
-import { Alert, Badge, Button, Card, Field, Input, Spinner, StatCard } from '../../components/ui';
+import { Alert, Badge, Button, Card, Field, Input, Select, Spinner, StatCard } from '../../components/ui';
 import { formatDate, genderCategoryLabel, typeLabel } from '../../format';
 import { rememberDni } from '../../session';
 import { usePolling, useThrottledCallback } from '../../hooks';
 import { POLL_CONNECTED_MS, POLL_DISCONNECTED_MS, useRealtime } from '../../realtime';
 import { LiveCard } from './LiveCard';
 import { SwimmerStatsPanel } from '../../components/SwimmerStatsPanel';
+import { CompetitionLegsPanel } from '../../components/CompetitionLegsPanel';
+import { CompetitionGallery } from '../../components/CompetitionGallery';
 
-type Tab = 'resumen' | 'tiempos' | 'equipos' | 'proximas' | 'perfil';
+type Tab = 'resumen' | 'tiempos' | 'grupo' | 'galeria' | 'equipos' | 'proximas' | 'perfil';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'resumen', label: 'Resumen' },
   { id: 'tiempos', label: 'Mis estadísticas' },
+  { id: 'grupo', label: 'La competencia' },
+  { id: 'galeria', label: 'Galería' },
   { id: 'equipos', label: 'Mis equipos' },
   { id: 'proximas', label: 'Próximas competencias' },
   { id: 'perfil', label: 'Mi perfil' },
 ];
+
+function CompetitionPicker({
+  participations,
+  value,
+  onChange,
+}: {
+  participations: { competitionId: string; competitionName: string; competitionDate: string }[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  if (participations.length === 0) {
+    return <p className="text-sm text-slate-500">Todavía no estás inscripto en ninguna competencia.</p>;
+  }
+  return (
+    <Select value={value} onChange={(e) => onChange(e.target.value)}>
+      {participations.map((p) => (
+        <option key={p.competitionId} value={p.competitionId}>
+          {p.competitionName}
+        </option>
+      ))}
+    </Select>
+  );
+}
 
 export function CompetitorHomePage() {
   const navigate = useNavigate();
@@ -182,6 +209,10 @@ export function CompetitorHomePage() {
 
             {tab === 'tiempos' && <SwimmerStatsPanel stats={dashboard.stats} ranking={dashboard.ranking} />}
 
+            {(tab === 'grupo' || tab === 'galeria') && (
+              <CompetitionSection tab={tab} participations={dashboard.participations} />
+            )}
+
             {tab === 'equipos' && (
               <>
                 {dashboard.teams.length === 0 && (
@@ -267,6 +298,28 @@ export function CompetitorHomePage() {
           </>
         )}
       </main>
+    </div>
+  );
+}
+
+function CompetitionSection({
+  tab,
+  participations,
+}: {
+  tab: 'grupo' | 'galeria';
+  participations: { competitionId: string; competitionName: string; competitionDate: string }[];
+}) {
+  const [id, setId] = useState(participations[0]?.competitionId ?? '');
+  useEffect(() => {
+    if (!participations.some((p) => p.competitionId === id)) setId(participations[0]?.competitionId ?? '');
+  }, [participations, id]);
+  return (
+    <div className="space-y-4">
+      <Card title="Competencia">
+        <CompetitionPicker participations={participations} value={id} onChange={setId} />
+      </Card>
+      {id && tab === 'grupo' && <CompetitionLegsPanel path={`/api/me/competitions/${id}/legs`} />}
+      {id && tab === 'galeria' && <CompetitionGallery base={`/api/me/competitions/${id}/media`} sharePath={`/competidor/galeria/${id}`} />}
     </div>
   );
 }

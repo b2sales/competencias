@@ -22,6 +22,7 @@ import { ApprovalGate } from './pages/timekeeper/ApprovalGate';
 import { CompetitorLoginPage } from './pages/competitor/CompetitorLoginPage';
 import { CompetitorLinkPage } from './pages/competitor/CompetitorLinkPage';
 import { CompetitorHomePage } from './pages/competitor/CompetitorHomePage';
+import { CompetitorGalleryPage } from './pages/competitor/CompetitorGalleryPage';
 
 /** Protege las rutas del organizador: sesión de Cognito con el grupo `organizadores`. */
 function RequireOrganizer({ children }: { children: ReactNode }) {
@@ -37,7 +38,7 @@ function RequireOrganizer({ children }: { children: ReactNode }) {
   }, [location.pathname]);
 
   if (kind === 'checking') return <Spinner label="Verificando sesión…" />;
-  if (kind === 'none') return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
+  if (kind === 'none') return <Navigate to="/admin/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   // Cuenta de competidor: no entra al panel de administración, va a su propio panel.
   if (kind === 'competitor') return <Navigate to="/competidor" replace />;
   return <>{children}</>;
@@ -57,7 +58,7 @@ function RequireCompetitor({ children }: { children: ReactNode }) {
   }, [location.pathname]);
 
   if (kind === 'checking') return <Spinner label="Verificando sesión…" />;
-  if (kind === 'none') return <Navigate to="/competidor/ingresar" replace state={{ from: location.pathname }} />;
+  if (kind === 'none') return <Navigate to="/competidor/ingresar" replace state={{ from: `${location.pathname}${location.search}` }} />;
   // Una cuenta de organizador no entra al panel del competidor (evita vincular un DNI por error).
   if (kind === 'organizer') return <Navigate to="/admin" replace />;
   return <>{children}</>;
@@ -93,6 +94,14 @@ export default function App() {
         element={
           <RequireCompetitor>
             <CompetitorHomePage />
+          </RequireCompetitor>
+        }
+      />
+      <Route
+        path="/competidor/galeria/:id"
+        element={
+          <RequireCompetitor>
+            <CompetitorGalleryPage />
           </RequireCompetitor>
         }
       />

@@ -80,11 +80,13 @@ describe('tablero público', () => {
       lane: 2,
       distanceMeters: 150,
       legsCount: 3,
+      legs: [],
       currentSwimmer: 'Juan Gómez',
       lastLeg: null,
       closed: false,
       timekeeper: { firstName: 'Ana', lastName: 'Pérez', lastBeatAgeMs: 1000 },
       position: 1,
+      officialPosition: false,
     };
     const board = { teams: [team], other: 'x' };
     const stripped = stripPrivateBoardData(board);

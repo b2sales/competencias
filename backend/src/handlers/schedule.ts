@@ -296,6 +296,7 @@ export async function loadLiveBoardPayload(competition: Competition) {
       timeMs: (item.timeMs as number | null | undefined) ?? null,
       status: (item.status as BoardResult['status'] | undefined) ?? 'OK',
       closed: Boolean(item.closed),
+      manualPosition: (item.manualPosition as number | null | undefined) ?? null,
     });
   }
 

@@ -19,6 +19,7 @@ import { POLL_CONNECTED_MS, POLL_DISCONNECTED_MS, useRealtime } from '../../../r
 import { serverClock } from '../../../serverClock';
 import { LaneBoard, type LaneTeamInfo } from '../components/LaneBoard';
 import { LiveShareCard } from '../components/LiveShareCard';
+import { LiveLegList } from '../../../components/LiveLegList';
 import { useLaneSaver } from '../components/useLaneSaver';
 
 /** Si el celular no avisó en este tiempo, se marca como "sin señal". */
@@ -281,6 +282,7 @@ export function LiveTab({ competition }: { competition: Competition }) {
         >
           <div className="space-y-4">
             {laneBoardFor(nextHeat)}
+            <HeatLegDetails heat={nextHeat} teamById={teamById} />
             <Button size="lg" className="w-full" onClick={() => start(nextHeat)} disabled={busy}>
               ▶ Iniciar cronómetro
             </Button>
@@ -358,10 +360,13 @@ export function LiveTab({ competition }: { competition: Competition }) {
                   {sortByLane(heat.lanes).map((entry) => {
                     const team = teamById.get(entry.teamId);
                     return team ? (
-                      <li key={entry.teamId} className="flex items-center gap-3 px-3 py-2 text-sm">
-                        <span className="w-14 text-slate-500">{entry.lane ? `Carril ${entry.lane}` : '—'}</span>
-                        <span className="min-w-0 flex-1 truncate font-medium">{team.name}</span>
-                        <span className="font-mono font-semibold">{formatMeters(team.distanceMeters)}</span>
+                      <li key={entry.teamId} className="px-3 py-2 text-sm">
+                        <div className="flex items-center gap-3">
+                          <span className="w-14 text-slate-500">{entry.lane ? `Carril ${entry.lane}` : '—'}</span>
+                          <span className="min-w-0 flex-1 truncate font-medium">{team.name}</span>
+                          <span className="font-mono font-semibold">{formatMeters(team.distanceMeters)}</span>
+                        </div>
+                        <LiveLegList legs={team.legs} />
                       </li>
                     ) : null;
                   })}
@@ -375,10 +380,30 @@ export function LiveTab({ competition }: { competition: Competition }) {
   );
 }
 
+function HeatLegDetails({ heat, teamById }: { heat: Heat; teamById: Map<string, LiveBoardTeam> }) {
+  const rows = sortByLane(heat.lanes)
+    .map((entry) => ({ entry, team: teamById.get(entry.teamId) }))
+    .filter((row): row is { entry: HeatLane; team: LiveBoardTeam } => Boolean(row.team && (row.team.legs?.length ?? 0) > 0));
+  if (rows.length === 0) return null;
+  return (
+    <ul className="divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">
+      {rows.map(({ entry, team }) => (
+        <li key={team.teamId} className="px-3 py-2">
+          <p className="text-sm font-medium text-slate-900">
+            {entry.lane ? `Carril ${entry.lane} · ` : ''}
+            {team.name}
+          </p>
+          <LiveLegList legs={team.legs} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function RunningRow({ team, lane, competitionId }: { team: LiveBoardTeam; lane: number | null; competitionId: string }) {
   const stale = team.timekeeper && team.timekeeper.lastBeatAgeMs > STALE_BEAT_MS;
   return (
-    <li className="grid gap-2 px-3 py-3 sm:grid-cols-[3.5rem_1fr_9rem_1fr_auto] sm:items-center">
+    <li className="grid gap-2 px-3 py-3 sm:grid-cols-[3.5rem_1fr_9rem_1fr_auto] sm:items-start">
       <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-800 text-lg font-bold text-white">
         {lane ?? '—'}
       </span>
@@ -393,7 +418,7 @@ function RunningRow({ team, lane, competitionId }: { team: LiveBoardTeam; lane: 
       <div>
         <p className="font-mono text-xl font-bold text-brand-700">{formatMeters(team.distanceMeters)}</p>
         <p className="text-xs text-slate-500">
-          {team.legsCount} pasadas{team.position ? ` · ${team.position}° en su categoría` : ''}
+          {team.legsCount} pasadas{team.position ? ` · ${team.position}° ${team.officialPosition ? 'oficial' : 'en su categoría'}` : ''}
         </p>
       </div>
       <div className="min-w-0 text-xs text-slate-600">
@@ -407,8 +432,10 @@ function RunningRow({ team, lane, competitionId }: { team: LiveBoardTeam; lane: 
             <p className="truncate">
               Última: {team.lastLeg ? `${team.lastLeg.swimmerName} · ${formatSwimTime(team.lastLeg.timeMs)}` : '—'}
             </p>
+            <LiveLegList legs={team.legs} />
           </>
         )}
+        {team.closed && <LiveLegList legs={team.legs} />}
         <p className="truncate">
           {team.timekeeper ? (
             <span className={stale ? 'text-amber-700' : ''}>

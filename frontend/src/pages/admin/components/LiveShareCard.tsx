@@ -38,8 +38,8 @@ export function LiveShareCard({ competitionId, competitionName }: { competitionI
         {qr && <img src={qr} alt="QR de seguimiento en vivo" className="h-32 w-32 rounded-lg ring-1 ring-slate-200" />}
         <div className="min-w-0 space-y-2 text-sm">
           <p className="text-slate-600">
-            Amigos y familiares abren este link desde el celular (sin cuenta) y ven la serie, los carriles, los metros y el
-            ranking parcial. No muestra datos personales.
+            Amigos y familiares abren este link desde el celular (sin cuenta) y ven la serie, los carriles, los metros, el
+            ranking parcial y el tiempo de cada pasada con el nombre del nadador.
           </p>
           <p className="break-all font-mono text-xs text-slate-500">{url}</p>
           <div className="flex flex-wrap gap-2">

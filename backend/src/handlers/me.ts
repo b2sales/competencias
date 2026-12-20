@@ -33,6 +33,7 @@ import { buildStatsFromHistory, loadSwimmerHistory } from '../swimmerHistory.js'
 import { loadRankingRows } from '../swimmerRanking.js';
 import { readSwimmer, updateSwimmerProfile, type SwimmerView } from './swimmers.js';
 import { loadLiveBoardPayload } from './schedule.js';
+import { loadCompetitionLegs, parseDistanceQuery } from '../competitionLegs.js';
 import { isRegistrationOpen } from './public.js';
 import { issueTicket } from '../realtime.js';
 
@@ -354,14 +355,17 @@ async function liveForCompetition(competition: Competition, dni: string): Promis
           legsCount: row.legsCount,
           currentSwimmer: row.currentSwimmer,
           lastLeg: row.lastLeg,
+          legs: row.legs,
           closed: row.closed,
           position: row.position,
+          officialPosition: row.officialPosition,
           categoryLabel: group?.label ?? null,
           ranking: (group?.teams ?? []).map((t) => ({
             teamId: t.teamId,
             name: t.name,
             distanceMeters: t.distanceMeters,
             position: t.position,
+            officialPosition: t.officialPosition,
             closed: t.closed,
             mine: t.teamId === myTeam.id,
           })),
@@ -400,7 +404,18 @@ export async function getLive(ctx: Ctx) {
   return ok(body);
 }
 
-/** Ticket de un solo uso para abrir el WebSocket de una competencia en la que está inscripto. */
+/** Pasadas, promedio y ranking de una competencia en la que el competidor está inscripto. */
+export async function getCompetitionLegs(ctx: Ctx) {
+  const { account } = await requireAccount(ctx);
+  const competition = await loadCompetition(ctx.params.id);
+  const registration = await getItem(
+    keys.registration(competition.id, account.dni).PK,
+    keys.registration(competition.id, account.dni).SK,
+  );
+  if (!registration) throw forbidden('No estás inscripto en esa competencia');
+  return ok(await loadCompetitionLegs(competition, parseDistanceQuery(ctx.query.distancia), account.dni));
+}
+
 export async function competitorWsTicket(ctx: Ctx) {
   const { sub, account } = await requireAccount(ctx);
   const registration = await getItem(keys.registration(ctx.params.id, account.dni).PK, keys.registration(ctx.params.id, account.dni).SK);
