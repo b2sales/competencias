@@ -8,3 +8,4 @@ cdk.out/
 coverage/
 public/config.json
 infra/cdk-outputs.json
+importacion/
