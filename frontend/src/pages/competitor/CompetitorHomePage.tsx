@@ -56,6 +56,7 @@ function CompetitionPicker({
 export function CompetitorHomePage() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('resumen');
+  const [competitionId, setCompetitionId] = useState('');
   const [dashboard, setDashboard] = useState<MeDashboard | null>(null);
   const [live, setLive] = useState<MeLive | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +71,9 @@ export function CompetitorHomePage() {
       const data = await api.get<MeDashboard>('/api/me/dashboard');
       rememberDni(data.profile.dni);
       setDashboard(data);
+      setCompetitionId((current) =>
+        data.participations.some((p) => p.competitionId === current) ? current : (data.participations[0]?.competitionId ?? ''),
+      );
       setError(null);
     } catch (err) {
       setError(errorMessage(err));
@@ -196,9 +200,18 @@ export function CompetitorHomePage() {
                   ) : (
                     <ul className="divide-y divide-slate-100">
                       {dashboard.participations.map((p) => (
-                        <li key={p.competitionId} className="flex items-center justify-between gap-3 py-2 text-sm">
-                          <span className="font-medium text-slate-900">{p.competitionName}</span>
-                          <span className="text-slate-500">{formatDate(p.competitionDate)}</span>
+                        <li key={p.competitionId}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCompetitionId(p.competitionId);
+                              setTab('grupo');
+                            }}
+                            className="flex w-full items-center justify-between gap-3 py-2 text-left text-sm hover:bg-slate-50"
+                          >
+                            <span className="font-medium text-brand-700">{p.competitionName}</span>
+                            <span className="text-slate-500">{formatDate(p.competitionDate)}</span>
+                          </button>
                         </li>
                       ))}
                     </ul>
@@ -210,7 +223,12 @@ export function CompetitorHomePage() {
             {tab === 'tiempos' && <SwimmerStatsPanel stats={dashboard.stats} ranking={dashboard.ranking} />}
 
             {(tab === 'grupo' || tab === 'galeria') && (
-              <CompetitionSection tab={tab} participations={dashboard.participations} />
+              <CompetitionSection
+                tab={tab}
+                participations={dashboard.participations}
+                competitionId={competitionId}
+                onCompetitionId={setCompetitionId}
+              />
             )}
 
             {tab === 'equipos' && (
@@ -305,21 +323,28 @@ export function CompetitorHomePage() {
 function CompetitionSection({
   tab,
   participations,
+  competitionId,
+  onCompetitionId,
 }: {
   tab: 'grupo' | 'galeria';
   participations: { competitionId: string; competitionName: string; competitionDate: string }[];
+  competitionId: string;
+  onCompetitionId: (id: string) => void;
 }) {
-  const [id, setId] = useState(participations[0]?.competitionId ?? '');
   useEffect(() => {
-    if (!participations.some((p) => p.competitionId === id)) setId(participations[0]?.competitionId ?? '');
-  }, [participations, id]);
+    if (!participations.some((p) => p.competitionId === competitionId)) {
+      onCompetitionId(participations[0]?.competitionId ?? '');
+    }
+  }, [participations, competitionId, onCompetitionId]);
   return (
     <div className="space-y-4">
       <Card title="Competencia">
-        <CompetitionPicker participations={participations} value={id} onChange={setId} />
+        <CompetitionPicker participations={participations} value={competitionId} onChange={onCompetitionId} />
       </Card>
-      {id && tab === 'grupo' && <CompetitionLegsPanel path={`/api/me/competitions/${id}/legs`} />}
-      {id && tab === 'galeria' && <CompetitionGallery base={`/api/me/competitions/${id}/media`} sharePath={`/competidor/galeria/${id}`} />}
+      {competitionId && tab === 'grupo' && <CompetitionLegsPanel path={`/api/me/competitions/${competitionId}/legs`} />}
+      {competitionId && tab === 'galeria' && (
+        <CompetitionGallery base={`/api/me/competitions/${competitionId}/media`} sharePath={`/competidor/galeria/${competitionId}`} />
+      )}
     </div>
   );
 }
