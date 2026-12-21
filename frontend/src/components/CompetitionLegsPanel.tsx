@@ -4,6 +4,22 @@ import { formatSwimTime, type CompetitionLegsView } from '@competencias/shared';
 import { api, errorMessage } from '../api';
 import { Alert, Card, Select, Spinner, Table, Td, Th } from './ui';
 
+const AXIS_MIN = 25;
+const AXIS_MAX = 55;
+
+/** Eje de 25 a 55 s; si un promedio queda afuera, se amplía lo justo para no cortar la barra. */
+function chartAxis(values: number[]): { domain: [number, number]; ticks: number[] } {
+  const min = values.length ? Math.min(...values) : AXIS_MIN;
+  const max = values.length ? Math.max(...values) : AXIS_MAX;
+  const start = Math.min(AXIS_MIN, Math.floor(min));
+  const end = Math.max(AXIS_MAX, Math.ceil(max));
+  const ticks: number[] = [];
+  if (start % 5 !== 0) ticks.push(start);
+  for (let tick = Math.ceil(start / 5) * 5; tick <= Math.floor(end / 5) * 5; tick += 5) ticks.push(tick);
+  if (end % 5 !== 0) ticks.push(end);
+  return { domain: [start, end], ticks };
+}
+
 /** Pasadas de todos en una competencia, promedio por nadador y ranking. */
 export function CompetitionLegsPanel({ path }: { path: string }) {
   const [distance, setDistance] = useState<number | null>(null);
@@ -31,22 +47,80 @@ export function CompetitionLegsPanel({ path }: { path: string }) {
     promedio: Math.round(s.averageMs / 10) / 100,
     mine: s.mine,
   }));
+  const axis = chartAxis(chart.map((row) => row.promedio));
+  const distanceSelect =
+    view.distances.length > 1 ? (
+      <Select value={active ?? ''} onChange={(e) => setDistance(Number(e.target.value))} className="w-36">
+        {view.distances.map((d) => (
+          <option key={d} value={d}>
+            {d} m
+          </option>
+        ))}
+      </Select>
+    ) : undefined;
 
   return (
     <div className="space-y-4">
+      {view.summaries.length > 0 && (
+        <>
+          <Card title="Ranking por promedio" actions={distanceSelect}>
+            <div style={{ height: Math.max(220, chart.length * 36) }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chart} layout="vertical" margin={{ left: 8, right: 16, top: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis
+                    type="number"
+                    domain={axis.domain}
+                    ticks={axis.ticks}
+                    allowDataOverflow
+                    tickFormatter={(v) => `${Number(v).toFixed(0)}s`}
+                  />
+                  <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11 }} />
+                  <Tooltip formatter={(v: number) => `${v.toFixed(2)} s`} />
+                  <Bar dataKey="promedio" radius={[0, 4, 4, 0]}>
+                    {chart.map((row, i) => (
+                      <Cell key={`${row.name}-${i}`} fill={row.mine ? '#059669' : '#0284c7'} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">La barra más corta es el mejor promedio. Tu fila, si estás, queda resaltada en las tablas.</p>
+          </Card>
+
+          <Card title="Promedio por competidor">
+            <Table>
+              <thead className="bg-slate-50">
+                <tr>
+                  <Th>Puesto</Th>
+                  <Th>Nadador</Th>
+                  <Th>Pasadas</Th>
+                  <Th>Promedio</Th>
+                  <Th>Mejor</Th>
+                  <Th>Peor</Th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {view.summaries.map((s, i) => (
+                  <tr key={`${s.swimmerName}-${s.rankByAverage}-${i}`} className={s.mine ? 'bg-brand-50' : ''}>
+                    <Td>{s.rankByAverage}°</Td>
+                    <Td className="font-medium">{s.swimmerName}</Td>
+                    <Td>{s.passes}</Td>
+                    <Td className="font-mono">{formatSwimTime(s.averageMs)}</Td>
+                    <Td className="font-mono">{formatSwimTime(s.bestMs)}</Td>
+                    <Td className="font-mono">{formatSwimTime(s.worstMs)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <p className="mt-2 text-xs text-slate-500">El puesto es por promedio de esta distancia. Un tiempo menor queda primero.</p>
+          </Card>
+        </>
+      )}
+
       <Card
         title={active ? `Pasadas de ${active} m` : 'Pasadas'}
-        actions={
-          view.distances.length > 1 ? (
-            <Select value={active ?? ''} onChange={(e) => setDistance(Number(e.target.value))} className="w-36">
-              {view.distances.map((d) => (
-                <option key={d} value={d}>
-                  {d} m
-                </option>
-              ))}
-            </Select>
-          ) : undefined
-        }
+        actions={view.summaries.length === 0 ? distanceSelect : undefined}
       >
         {view.legs.length === 0 ? (
           <p className="text-sm text-slate-500">Todavía no hay pasadas cargadas en esta distancia.</p>
@@ -75,57 +149,6 @@ export function CompetitionLegsPanel({ path }: { path: string }) {
           </Table>
         )}
       </Card>
-
-      {view.summaries.length > 0 && (
-        <>
-          <Card title="Promedio por competidor">
-            <Table>
-              <thead className="bg-slate-50">
-                <tr>
-                  <Th>Puesto</Th>
-                  <Th>Nadador</Th>
-                  <Th>Pasadas</Th>
-                  <Th>Promedio</Th>
-                  <Th>Mejor</Th>
-                  <Th>Peor</Th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {view.summaries.map((s, i) => (
-                  <tr key={`${s.swimmerName}-${s.rankByAverage}-${i}`} className={s.mine ? 'bg-brand-50' : ''}>
-                    <Td>{s.rankByAverage}°</Td>
-                    <Td className="font-medium">{s.swimmerName}</Td>
-                    <Td>{s.passes}</Td>
-                    <Td className="font-mono">{formatSwimTime(s.averageMs)}</Td>
-                    <Td className="font-mono">{formatSwimTime(s.bestMs)}</Td>
-                    <Td className="font-mono">{formatSwimTime(s.worstMs)}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-            <p className="mt-2 text-xs text-slate-500">El puesto es por promedio de esta distancia. Un tiempo menor queda primero.</p>
-          </Card>
-
-          <Card title="Ranking por promedio">
-            <div style={{ height: Math.max(220, chart.length * 36) }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chart} layout="vertical" margin={{ left: 8, right: 16, top: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis type="number" tickFormatter={(v) => `${Number(v).toFixed(1)}s`} />
-                  <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11 }} />
-                  <Tooltip formatter={(v: number) => `${v.toFixed(2)} s`} />
-                  <Bar dataKey="promedio" radius={[0, 4, 4, 0]}>
-                    {chart.map((row, i) => (
-                      <Cell key={`${row.name}-${i}`} fill={row.mine ? '#059669' : '#0284c7'} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <p className="mt-2 text-xs text-slate-500">La barra más corta es el mejor promedio. Tu fila, si estás, queda resaltada en las tablas.</p>
-          </Card>
-        </>
-      )}
     </div>
   );
 }
