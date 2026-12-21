@@ -36,3 +36,51 @@ export function canDeleteMedia(input: { organizer: boolean; uploaderSub: string;
   if (input.organizer) return true;
   return Boolean(input.actorSub) && input.uploaderSub === input.actorSub;
 }
+
+/** Fila corta de reacciones, al estilo WhatsApp. */
+export const MEDIA_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
+export type MediaReactionEmoji = (typeof MEDIA_REACTIONS)[number];
+
+export function isMediaReaction(emoji: string): emoji is MediaReactionEmoji {
+  return (MEDIA_REACTIONS as readonly string[]).includes(emoji);
+}
+
+/**
+ * Un emoji por persona: el mismo lo saca, otro lo reemplaza.
+ * `null` significa quitar la reacción.
+ */
+export function nextMediaReaction(current: string | null, chosen: string): string | null {
+  if (!isMediaReaction(chosen)) return current;
+  return current === chosen ? null : chosen;
+}
+
+export interface MediaReactionInput {
+  emoji: string;
+  name: string;
+  mine: boolean;
+}
+
+export interface MediaReactionGroup {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  names: string[];
+}
+
+/** Agrupa reacciones por emoji, en el orden de la fila, con los nombres ordenados. */
+export function groupMediaReactions(reactions: MediaReactionInput[]): MediaReactionGroup[] {
+  const groups = new Map<string, MediaReactionGroup>();
+  for (const reaction of reactions) {
+    if (!isMediaReaction(reaction.emoji)) continue;
+    const group = groups.get(reaction.emoji) ?? { emoji: reaction.emoji, count: 0, mine: false, names: [] };
+    group.count += 1;
+    group.mine = group.mine || reaction.mine;
+    group.names.push(reaction.name);
+    groups.set(reaction.emoji, group);
+  }
+  return MEDIA_REACTIONS.flatMap((emoji) => {
+    const group = groups.get(emoji);
+    if (!group) return [];
+    return [{ ...group, names: [...group.names].sort((a, b) => a.localeCompare(b, 'es')) }];
+  });
+}

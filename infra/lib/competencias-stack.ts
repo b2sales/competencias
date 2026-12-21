@@ -211,8 +211,9 @@ export class CompetenciasStack extends cdk.Stack {
       handler: 'handler',
       runtime: lambda.Runtime.NODEJS_22_X,
       architecture: lambda.Architecture.ARM_64,
-      memorySize: 256,
-      timeout: cdk.Duration.seconds(15),
+      // sharp necesita más memoria y tiempo para achicar fotos de hasta 20 MB.
+      memorySize: 1024,
+      timeout: cdk.Duration.seconds(29),
       logGroup: apiLogGroup,
       environment: {
         TABLE_NAME: table.tableName,
@@ -224,8 +225,12 @@ export class CompetenciasStack extends cdk.Stack {
         minify: true,
         sourceMap: true,
         target: 'node22',
-        // Monorepo: el bundle incluye @competencias/shared desde el workspace.
-        externalModules: [],
+        // sharp es nativo: se instala para Linux ARM64, no se mete en el bundle.
+        // heic-convert carga WASM por ruta de archivo, así que también va como módulo.
+        nodeModules: ['sharp', 'heic-convert'],
+        externalModules: ['sharp', 'heic-convert'],
+        // En la Mac, sin Docker, npm instalaría el binario de sharp para macOS y Lambda fallaría.
+        forceDockerBundling: true,
       },
       projectRoot: root,
       depsLockFilePath: path.join(root, 'package-lock.json'),

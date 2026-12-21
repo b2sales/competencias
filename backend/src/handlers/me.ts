@@ -14,8 +14,11 @@ import {
   sortUpcoming,
   swimmerProfileInputSchema,
   todayART,
+  mediaKindOf,
   type Competition,
   type MeDashboard,
+  type MeGalleryNews,
+  type MeGalleryNewsItem,
   type MeLive,
   type MeLiveCompetition,
   type MeProfile,
@@ -36,6 +39,8 @@ import { loadLiveBoardPayload } from './schedule.js';
 import { loadCompetitionLegs, parseDistanceQuery } from '../competitionLegs.js';
 import { isRegistrationOpen } from './public.js';
 import { issueTicket } from '../realtime.js';
+import { ensureMediaThumbnail, listReadyMedia } from './media.js';
+import { presignThumb, presignView } from '../mediaStore.js';
 
 /** Las cuentas de organizador no se vinculan a un DNI de competidor. */
 export function assertCompetitorLinkAllowed(claims: Record<string, unknown> | undefined): void {
@@ -414,6 +419,64 @@ export async function getCompetitionLegs(ctx: Ctx) {
   );
   if (!registration) throw forbidden('No estás inscripto en esa competencia');
   return ok(await loadCompetitionLegs(competition, parseDistanceQuery(ctx.query.distancia), account.dni));
+}
+
+/** Fotos y videos subidos después de la última visita a la galería de cada competencia. */
+export async function getGalleryNews(ctx: Ctx) {
+  const { sub, account } = await requireAccount(ctx);
+  const history = await loadSwimmerHistory(account.dni);
+  const participations = (history?.registrations ?? []).filter((registration) => registration.competitionExists);
+  const unseen: MeGalleryNewsItem[] = [];
+
+  for (const participation of participations) {
+    const seen = await getItem(keys.gallerySeen(sub, participation.competitionId).PK, keys.gallerySeen(sub, participation.competitionId).SK);
+    const seenAt = (seen?.seenAt as string | undefined) ?? null;
+    const media = await listReadyMedia(participation.competitionId);
+    for (const item of media) {
+      if (seenAt && item.createdAt <= seenAt) continue;
+      unseen.push({
+        mediaId: item.mediaId,
+        competitionId: participation.competitionId,
+        competitionName: participation.competitionName,
+        kind: mediaKindOf(item.contentType),
+        contentType: item.contentType,
+        fileName: item.fileName,
+        createdAt: item.createdAt,
+        thumbUrl: null,
+        viewUrl: null,
+      });
+    }
+  }
+
+  unseen.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const items = unseen.slice(0, 4);
+  for (const item of items) {
+    if (item.kind !== 'image') continue;
+    const media = (await listReadyMedia(item.competitionId)).find((entry) => entry.mediaId === item.mediaId);
+    if (!media) continue;
+    try {
+      if (await ensureMediaThumbnail(item.competitionId, media)) item.thumbUrl = await presignThumb(item.competitionId, item.mediaId);
+      else item.viewUrl = await presignView(item.competitionId, item.mediaId);
+    } catch (error) {
+      console.warn(JSON.stringify({ thumb: 'news-failed', mediaId: item.mediaId, message: error instanceof Error ? error.message : 'error' }));
+    }
+  }
+
+  const body: MeGalleryNews = { unseenCount: unseen.length, items };
+  return ok(body);
+}
+
+/** Marca la galería como vista. Mirar el resumen no alcanza para ocultar el aviso. */
+export async function markGallerySeen(ctx: Ctx) {
+  const { sub, account } = await requireAccount(ctx);
+  const registration = await getItem(keys.registration(ctx.params.id, account.dni).PK, keys.registration(ctx.params.id, account.dni).SK);
+  if (!registration) throw forbidden('No estás inscripto en esa competencia');
+  await putItem({
+    ...keys.gallerySeen(sub, ctx.params.id),
+    entityType: 'GALLERY_SEEN',
+    seenAt: new Date().toISOString(),
+  });
+  return ok({ seen: true });
 }
 
 export async function competitorWsTicket(ctx: Ctx) {

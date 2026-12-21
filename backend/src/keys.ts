@@ -18,6 +18,12 @@ export const keys = {
   /** Serie (heat) de una posta americana. */
   heat: (compId: string, heatId: string) => ({ PK: `COMP#${compId}`, SK: `HEAT#${heatId}` }),
   media: (compId: string, mediaId: string) => ({ PK: `COMP#${compId}`, SK: `MEDIA#${mediaId}` }),
+  /** Una reacción por persona y archivo. El prefijo no choca con MEDIA#. */
+  mediaReaction: (compId: string, mediaId: string, sub: string) => ({
+    PK: `COMP#${compId}`,
+    SK: `MEDIAREACT#${mediaId}#${sub}`,
+  }),
+  mediaReactionPrefix: (mediaId: string) => `MEDIAREACT#${mediaId}#`,
   /** Aprobación del organizador para un cronometrista (por competencia y sesión). */
   timekeeperApproval: (compId: string, sessionId: string) => ({
     PK: `COMP#${compId}`,
@@ -32,6 +38,8 @@ export const keys = {
   swimmerProfile: (dni: string) => ({ PK: `SWIMMER#${dni}`, SK: 'PROFILE' }),
   /** Cuenta de competidor (sub de Cognito) vinculada a un DNI. */
   account: (sub: string) => ({ PK: `ACCOUNT#${sub}`, SK: 'LINK' }),
+  /** Última vez que el competidor abrió la galería de esa competencia. */
+  gallerySeen: (sub: string, competitionId: string) => ({ PK: `ACCOUNT#${sub}`, SK: `GALLERYSEEN#${competitionId}` }),
   /** Cuenta que ya tomó ese DNI (garantiza una sola cuenta por DNI). */
   swimmerAccount: (dni: string) => ({ PK: `SWIMMER#${dni}`, SK: 'ACCOUNT' }),
   /** Búsqueda código de ingreso -> competencia. */
@@ -60,6 +68,7 @@ export const prefixes = {
   lock: 'LOCK#TEAM#',
   heat: 'HEAT#',
   media: 'MEDIA#',
+  mediaReaction: 'MEDIAREACT#',
   wsConnection: 'WS#',
   timekeeperApproval: 'TKAPPROVAL#',
   gsiRegistration: 'REG#',

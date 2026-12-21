@@ -28,6 +28,7 @@ export function CompetitorGalleryPage() {
           return;
         }
         if (active) setName(participation.competitionName);
+        await api.post(`/api/me/competitions/${id}/gallery-seen`).catch(() => undefined);
       } catch (err) {
         if (active) setError(errorMessage(err));
       }

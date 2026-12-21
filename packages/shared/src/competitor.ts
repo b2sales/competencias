@@ -125,6 +125,24 @@ export interface MeParticipation {
   selectedEventIds: string[];
 }
 
+export interface MeGalleryNewsItem {
+  mediaId: string;
+  competitionId: string;
+  competitionName: string;
+  kind: 'image' | 'video' | null;
+  contentType: string;
+  fileName: string;
+  createdAt: string;
+  thumbUrl: string | null;
+  /** Original, solo si todavía no hay miniatura. */
+  viewUrl: string | null;
+}
+
+export interface MeGalleryNews {
+  unseenCount: number;
+  items: MeGalleryNewsItem[];
+}
+
 export interface MeDashboard {
   serverNow: number;
   today: string;

@@ -70,11 +70,14 @@ const routes: Route[] = [
   compile('PUT', '/api/me/profile', 'competitor', me.updateMyProfile),
   compile('GET', '/api/me/dashboard', 'competitor', me.getDashboard),
   compile('GET', '/api/me/live', 'competitor', me.getLive),
+  compile('GET', '/api/me/gallery-news', 'competitor', me.getGalleryNews),
+  compile('POST', '/api/me/competitions/:id/gallery-seen', 'competitor', me.markGallerySeen),
   compile('GET', '/api/me/competitions/:id/legs', 'competitor', me.getCompetitionLegs),
   compile('GET', '/api/me/competitions/:id/media', 'competitor', media.listMedia),
   compile('POST', '/api/me/competitions/:id/media', 'competitor', media.startMediaUpload),
   compile('POST', '/api/me/competitions/:id/media/:mediaId/complete', 'competitor', media.completeMediaUpload),
   compile('DELETE', '/api/me/competitions/:id/media/:mediaId', 'competitor', media.deleteMedia),
+  compile('PUT', '/api/me/competitions/:id/media/:mediaId/reaction', 'competitor', media.setMediaReaction),
   compile('POST', '/api/me/competitions/:id/ws-ticket', 'competitor', me.competitorWsTicket),
 
   // Organizador (Cognito, grupo organizadores)
@@ -87,6 +90,7 @@ const routes: Route[] = [
   compile('POST', '/api/competitions/:id/media', 'organizer', media.startMediaUpload),
   compile('POST', '/api/competitions/:id/media/:mediaId/complete', 'organizer', media.completeMediaUpload),
   compile('DELETE', '/api/competitions/:id/media/:mediaId', 'organizer', media.deleteMedia),
+  compile('PUT', '/api/competitions/:id/media/:mediaId/reaction', 'organizer', media.setMediaReaction),
   compile('POST', '/api/competitions/:id/timekeeper-code', 'organizer', competitions.regenerateTimekeeperCode),
 
   compile('GET', '/api/competitions/:id/registrations', 'organizer', competitions.listRegistrations),

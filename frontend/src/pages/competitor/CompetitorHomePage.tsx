@@ -4,6 +4,7 @@ import { signOut } from 'aws-amplify/auth';
 import {
   formatSwimTime,
   type MeDashboard,
+  type MeGalleryNews,
   type MeLive,
   type MeStatus,
 } from '@competencias/shared';
@@ -16,7 +17,7 @@ import { POLL_CONNECTED_MS, POLL_DISCONNECTED_MS, useRealtime } from '../../real
 import { LiveCard } from './LiveCard';
 import { SwimmerStatsPanel } from '../../components/SwimmerStatsPanel';
 import { CompetitionLegsPanel } from '../../components/CompetitionLegsPanel';
-import { CompetitionGallery } from '../../components/CompetitionGallery';
+import { CompetitionGallery, GalleryPreview } from '../../components/CompetitionGallery';
 
 type Tab = 'resumen' | 'tiempos' | 'grupo' | 'galeria' | 'equipos' | 'proximas' | 'perfil';
 
@@ -59,6 +60,7 @@ export function CompetitorHomePage() {
   const [competitionId, setCompetitionId] = useState('');
   const [dashboard, setDashboard] = useState<MeDashboard | null>(null);
   const [live, setLive] = useState<MeLive | null>(null);
+  const [news, setNews] = useState<MeGalleryNews | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
@@ -75,6 +77,11 @@ export function CompetitorHomePage() {
         data.participations.some((p) => p.competitionId === current) ? current : (data.participations[0]?.competitionId ?? ''),
       );
       setError(null);
+      try {
+        setNews(await api.get<MeGalleryNews>('/api/me/gallery-news'));
+      } catch {
+        setNews(null);
+      }
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -83,6 +90,14 @@ export function CompetitorHomePage() {
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    if (tab !== 'resumen' || !dashboard) return;
+    void api
+      .get<MeGalleryNews>('/api/me/gallery-news')
+      .then(setNews)
+      .catch(() => undefined);
+  }, [tab, dashboard]);
 
   const loadLive = useCallback(async () => {
     try {
@@ -163,6 +178,52 @@ export function CompetitorHomePage() {
 
             {tab === 'resumen' && (
               <>
+                {news && news.unseenCount > 0 && news.items.length > 0 && (
+                  <Card
+                    title="Hay fotos nuevas"
+                    actions={
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setCompetitionId(news.items[0].competitionId);
+                          setTab('galeria');
+                        }}
+                      >
+                        Ver todas
+                      </Button>
+                    }
+                  >
+                    <p className="text-sm text-slate-500">
+                      {news.unseenCount === 1 ? 'Hay 1 archivo nuevo desde tu última visita a la galería.' : `Hay ${news.unseenCount} archivos nuevos desde tu última visita a la galería.`}
+                    </p>
+                    <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      {news.items.map((item) => (
+                        <li key={`${item.competitionId}-${item.mediaId}`}>
+                          <button
+                            type="button"
+                            className="block w-full overflow-hidden rounded-xl ring-1 ring-slate-200"
+                            onClick={() => {
+                              setCompetitionId(item.competitionId);
+                              setTab('galeria');
+                            }}
+                          >
+                            <GalleryPreview
+                              item={{
+                                kind: item.kind,
+                                contentType: item.contentType,
+                                fileName: item.fileName,
+                                thumbUrl: item.thumbUrl,
+                                viewUrl: item.viewUrl ?? item.thumbUrl ?? '',
+                              }}
+                            />
+                          </button>
+                          <p className="mt-1 truncate text-[11px] text-slate-500">{item.competitionName}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                )}
+
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <StatCard
                     label="Competencias, último año"
@@ -320,6 +381,13 @@ export function CompetitorHomePage() {
   );
 }
 
+function CompetitorGallery({ competitionId }: { competitionId: string }) {
+  useEffect(() => {
+    void api.post(`/api/me/competitions/${competitionId}/gallery-seen`).catch(() => undefined);
+  }, [competitionId]);
+  return <CompetitionGallery base={`/api/me/competitions/${competitionId}/media`} sharePath={`/competidor/galeria/${competitionId}`} />;
+}
+
 function CompetitionSection({
   tab,
   participations,
@@ -342,9 +410,7 @@ function CompetitionSection({
         <CompetitionPicker participations={participations} value={competitionId} onChange={onCompetitionId} />
       </Card>
       {competitionId && tab === 'grupo' && <CompetitionLegsPanel path={`/api/me/competitions/${competitionId}/legs`} />}
-      {competitionId && tab === 'galeria' && (
-        <CompetitionGallery base={`/api/me/competitions/${competitionId}/media`} sharePath={`/competidor/galeria/${competitionId}`} />
-      )}
+      {competitionId && tab === 'galeria' && <CompetitorGallery competitionId={competitionId} />}
     </div>
   );
 }

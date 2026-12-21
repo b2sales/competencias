@@ -14,6 +14,10 @@ export function mediaObjectKey(competitionId: string, mediaId: string): string {
   return `competitions/${competitionId}/${mediaId}`;
 }
 
+export function mediaThumbKey(competitionId: string, mediaId: string): string {
+  return `competitions/${competitionId}/${mediaId}.thumb.jpg`;
+}
+
 export async function presignUpload(competitionId: string, mediaId: string, contentType: string): Promise<string> {
   return getSignedUrl(
     s3,
@@ -40,6 +44,36 @@ export async function presignView(competitionId: string, mediaId: string): Promi
   });
 }
 
+export async function presignThumb(competitionId: string, mediaId: string): Promise<string> {
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket(), Key: mediaThumbKey(competitionId, mediaId) }), {
+    expiresIn: 60 * 60,
+  });
+}
+
+export async function getMediaBytes(competitionId: string, mediaId: string): Promise<Buffer | null> {
+  try {
+    const result = await s3.send(new GetObjectCommand({ Bucket: bucket(), Key: mediaObjectKey(competitionId, mediaId) }));
+    const bytes = await result.Body?.transformToByteArray();
+    return bytes ? Buffer.from(bytes) : null;
+  } catch (error) {
+    if ((error as { name?: string }).name === 'NoSuchKey' || (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function putMediaThumb(competitionId: string, mediaId: string, body: Buffer): Promise<void> {
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucket(),
+      Key: mediaThumbKey(competitionId, mediaId),
+      Body: body,
+      ContentType: 'image/jpeg',
+    }),
+  );
+}
+
 export async function headMedia(competitionId: string, mediaId: string): Promise<{ size: number; contentType: string } | null> {
   try {
     const result = await s3.send(new HeadObjectCommand({ Bucket: bucket(), Key: mediaObjectKey(competitionId, mediaId) }));
@@ -56,7 +90,7 @@ export async function deleteMediaObject(competitionId: string, mediaId: string):
   await s3.send(
     new DeleteObjectsCommand({
       Bucket: bucket(),
-      Delete: { Objects: [{ Key: mediaObjectKey(competitionId, mediaId) }] },
+      Delete: { Objects: [{ Key: mediaObjectKey(competitionId, mediaId) }, { Key: mediaThumbKey(competitionId, mediaId) }] },
     }),
   );
 }
